@@ -48,7 +48,7 @@ curl -s http://127.0.0.1:18080/health | jq -c '.engine_pool'          # loaded_c
 tests/chat-check.sh http://127.0.0.1:18080 Qwen4-35B-A3B-oQ4e-mtp    # omlx
 tests/chat-check.sh http://127.0.0.1:32401 qwen4-35b-a3b               # LiteLLM NodePort
 tests/chat-check.sh http://axiom.bun-bull.ts.net:4000 qwen4-35b-a3b    # tailnet
-curl http://ai.bun-bull.ts.net/v1/models                               # Aperture
+tests/chat-check.sh http://ai.bun-bull.ts.net qwen4-35b-a3b            # Aperture
 bash tests/litellm-config-check.sh && bash tests/tailscale-serve-test.sh && bash tests/chat-check-test.sh
 ```
 
