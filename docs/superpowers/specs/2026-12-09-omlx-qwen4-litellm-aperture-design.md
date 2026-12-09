@@ -110,7 +110,7 @@ graph LR
   Eve[eve - curl] -->|1. tailnet - Aperture API| Ap[ai.bun-bull.ts.net - Aperture]
   Ap -->|2. http://axiom:4000| TS[axiom - tailscale serve 4000]
   TS -->|3. 127.0.0.1 32401 NodePort| K8s[OrbStack K8s - LiteLLM]
-  K8s -->|4. host.docker.internal 8000| Om[axiom - omlx 127.0.0.1 8000]
+  K8s -->|4. host.docker.internal 18080| Om[axiom - omlx 127.0.0.1 18080]
   Om --> Q[Qwen4-35B-A3B - oQ4e-mtp]
 ```
 
@@ -119,7 +119,7 @@ graph LR
 | 1 | `http://ai.bun-bull.ts.net/v1/chat/completions` | tailnet identity |
 | 2 | `http://axiom:4000` | 없음. tailnet에서만 접근 가능 |
 | 3 | `127.0.0.1:32401` | 없음 |
-| 4 | `http://host.docker.internal:8000/v1` | 없음 |
+| 4 | `http://host.docker.internal:18080/v1` | 없음 |
 
 ## 6. 결정한 구현 내용
 
@@ -132,7 +132,7 @@ graph LR
 | Key | 값 | 이유 |
 | :--- | :--- | :--- |
 | `server.host` | `127.0.0.1` | key 없이 운영하기 위한 조건 |
-| `server.port` | `8000` | 기본값 |
+| `server.port` | `18080` | `8000`은 kubelogin(`kubectl oidc-login`)이 먼저 쓴다. 2026-12-09에 `8000`에서 바꿨다. 이유는 `.ai/RULES.md`의 Gotchas에 있다 |
 | `auth.api_key` | `null` | 인증 없음 |
 | `auth.skip_api_key_verification` | `true` | loopback에서 admin API를 key 없이 쓰기 위해. 추론 API는 key가 없고 loopback bind라서 이 값과 무관하게 열린다 |
 
@@ -158,7 +158,7 @@ model_list:
   - model_name: qwen4-35b-a3b
     litellm_params:
       model: openai/Qwen4-35B-A3B-oQ4e-mtp
-      api_base: http://host.docker.internal:8000/v1
+      api_base: http://host.docker.internal:18080/v1
       api_key: sk-dummy
 ```
 

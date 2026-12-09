@@ -4,7 +4,7 @@
 
 **Goal:** eve의 curl이 `ai.bun-bull.ts.net`(Aperture)로 날씨 질문을 보내면, OrbStack K8s의 LiteLLM이 axiom의 omlx를 거쳐 `mlx-community/Qwen4-35B-A3B-oQ4e-mtp`가 답하게 한다. 요청 경로에는 인증이 없다.
 
-**Architecture:** axiom에서 launchd agent가 omlx를 `127.0.0.1:8000`에 띄운다. OrbStack K8s의 LiteLLM이 `host.docker.internal:8000`으로 호출하고, Service의 NodePort `32401`을 axiom의 `tailscale serve`가 tailnet `4000`으로 내보낸다. Aperture의 `LiteLLM` provider가 그 주소를 가리킨다.
+**Architecture:** axiom에서 launchd agent가 omlx를 `127.0.0.1:18080`에 띄운다. OrbStack K8s의 LiteLLM이 `host.docker.internal:18080`으로 호출하고, Service의 NodePort `32401`을 axiom의 `tailscale serve`가 tailnet `4000`으로 내보낸다. Aperture의 `LiteLLM` provider가 그 주소를 가리킨다.
 
 **Tech Stack:** oMLX 0.8.6rc1, LiteLLM v1.98.0, OrbStack Kubernetes, Tailscale serve 1.104.7, launchd, sylph(Aperture config)
 
@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - 모든 `kubectl`은 `--context orbstack`을 명시한다. `ecoai.dxai.kr` context는 건드리지 않는다.
-- 요청 경로에 인증을 두지 않는다. omlx는 `127.0.0.1:8000`, `auth.api_key: null`. LiteLLM은 `master_key` 없음. `litellm_params.api_key`는 `sk-dummy`로 고정한다.
+- 요청 경로에 인증을 두지 않는다. omlx는 `127.0.0.1:18080`, `auth.api_key: null`. LiteLLM은 `master_key` 없음. `litellm_params.api_key`는 `sk-dummy`로 고정한다.
 - LiteLLM image는 `ghcr.io/berriai/litellm:v1.98.0` 그대로다.
 - API-visible model 이름은 `qwen4-35b-a3b`, omlx model은 `Qwen4-35B-A3B-oQ4e-mtp`, HF repo는 `mlx-community/Qwen4-35B-A3B-oQ4e-mtp`다.
 - NodePort `32401`, tailscale serve port `4000`, Compose ports `127.0.0.1:32400:4000`.
@@ -41,7 +41,7 @@
 - Modify: `~/.omlx/settings.json` (axiom local, git 추적 안 함)
 
 **Interfaces:**
-- Produces: `http://127.0.0.1:8000`의 OpenAI API와 `/admin/api/*`. 둘 다 key 없이 호출된다.
+- Produces: `http://127.0.0.1:18080`의 OpenAI API와 `/admin/api/*`. 둘 다 key 없이 호출된다.
 - Produces: `macos/omlx-agent.sh install|restart|uninstall|status`
 
 - [ ] **Step 1: `~/.omlx/settings.json` 값을 맞춘다**
@@ -51,12 +51,12 @@
 | Key | 값 |
 | :--- | :--- |
 | `server.host` | `127.0.0.1` |
-| `server.port` | `8000` |
+| `server.port` | `18080` |
 | `auth.api_key` | `null` |
 | `auth.skip_api_key_verification` | `true` |
 
 Run: `jq -c '{host: .server.host, port: .server.port, api_key: .auth.api_key, skip: .auth.skip_api_key_verification}' ~/.omlx/settings.json`
-Expected: `{"host":"127.0.0.1","port":8000,"api_key":null,"skip":true}`
+Expected: `{"host":"127.0.0.1","port":18080,"api_key":null,"skip":true}`
 
 - [ ] **Step 2: `macos/com.omlx.serve.plist`를 작성한다**
 
@@ -64,17 +64,17 @@ Label `com.omlx.serve`. Program은 `/opt/homebrew/opt/omlx/bin/omlx serve`. `Run
 
 - [ ] **Step 3: `macos/omlx-agent.sh`를 작성한다**
 
-`install`는 placeholder를 치환해 `~/Library/LaunchAgents/com.omlx.serve.plist`에 두고 `launchctl bootstrap gui/$(id -u)`로 등록한다. 이미 등록돼 있으면 먼저 `bootout`한다. `restart`는 `launchctl kickstart -k`, `uninstall`은 `bootout` 뒤 plist 삭제, `status`는 `launchctl print`의 state와 `curl http://127.0.0.1:8000/v1/models`의 HTTP code를 출력한다.
+`install`는 placeholder를 치환해 `~/Library/LaunchAgents/com.omlx.serve.plist`에 두고 `launchctl bootstrap gui/$(id -u)`로 등록한다. 이미 등록돼 있으면 먼저 `bootout`한다. `restart`는 `launchctl kickstart -k`, `uninstall`은 `bootout` 뒤 plist 삭제, `status`는 `launchctl print`의 state와 `curl http://127.0.0.1:18080/v1/models`의 HTTP code를 출력한다.
 
 - [ ] **Step 4: 설치하고 응답을 확인한다**
 
 Run: `macos/omlx-agent.sh install`
-Run: 60초 안에 `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/v1/models`
+Run: 60초 안에 `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/v1/models`
 Expected: `200`
-Run: `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/admin/api/models`
+Run: `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/admin/api/models`
 Expected: `200`
-Run: `lsof -nP -iTCP:8000 -sTCP:LISTEN`
-Expected: `127.0.0.1:8000 (LISTEN)`
+Run: `lsof -nP -iTCP:18080 -sTCP:LISTEN`
+Expected: `127.0.0.1:18080 (LISTEN)`
 
 - [ ] **Step 5: 응답이 없으면 `~/.cache` 접근을 확인한다**
 
@@ -91,23 +91,23 @@ Expected: `omlx         none`
 - Create: `~/.omlx/models/mlx-community/Qwen4-35B-A3B-oQ4e-mtp/` (axiom local, 32.8GiB)
 
 **Interfaces:**
-- Consumes: Task 1의 `http://127.0.0.1:8000/admin/api/*`
+- Consumes: Task 1의 `http://127.0.0.1:18080/admin/api/*`
 - Produces: omlx model id `Qwen4-35B-A3B-oQ4e-mtp`. Task 5와 Task 6이 이 id를 쓴다.
 
 - [ ] **Step 1: download를 시작한다**
 
-Run: `curl -s -X POST http://127.0.0.1:8000/admin/api/hf/download -H 'Content-Type: application/json' -d '{"repo_id":"mlx-community/Qwen4-35B-A3B-oQ4e-mtp"}'`
+Run: `curl -s -X POST http://127.0.0.1:18080/admin/api/hf/download -H 'Content-Type: application/json' -d '{"repo_id":"mlx-community/Qwen4-35B-A3B-oQ4e-mtp"}'`
 Expected: `"success":true`
 
 - [ ] **Step 2: 끝날 때까지 지켜본다**
 
-`GET http://127.0.0.1:8000/admin/api/hf/tasks`를 30초 간격으로 읽어 task 상태가 completed·failed·cancelled가 되면 멈춘다.
+`GET http://127.0.0.1:18080/admin/api/hf/tasks`를 30초 간격으로 읽어 task 상태가 completed·failed·cancelled가 되면 멈춘다.
 
 - [ ] **Step 3: 내려받은 model을 확인한다**
 
 Run: `ls ~/.omlx/models/mlx-community/Qwen4-35B-A3B-oQ4e-mtp/*.safetensors | wc -l`
 Expected: `7`
-Run: `curl -s http://127.0.0.1:8000/admin/api/models | jq -r '.[].model_id'`
+Run: `curl -s http://127.0.0.1:18080/admin/api/models | jq -r '.[].model_id'`
 Expected: `Qwen4-35B-A3B-oQ4e-mtp`
 Run: `cat ~/.omlx/models/mlx-community/Qwen4-35B-A3B-oQ4e-mtp/.cache/huggingface/download/commit.txt 2>/dev/null`
 Expected: 40자리 commit hash. 없으면 `.metadata` file에서 hash를 찾아 기록한다.
@@ -141,7 +141,7 @@ model_list:
   - model_name: qwen4-35b-a3b
     litellm_params:
       model: openai/Qwen4-35B-A3B-oQ4e-mtp
-      api_base: http://host.docker.internal:8000/v1
+      api_base: http://host.docker.internal:18080/v1
       api_key: sk-dummy
 ```
 
@@ -221,7 +221,7 @@ Expected: 같은 `200`.
 
 **Interfaces:**
 - Consumes: Task 2의 model id
-- Produces: `POST http://127.0.0.1:8000/v1/chat/completions`가 `Qwen4-35B-A3B-oQ4e-mtp`로 응답한다.
+- Produces: `POST http://127.0.0.1:18080/v1/chat/completions`가 `Qwen4-35B-A3B-oQ4e-mtp`로 응답한다.
 
 - [ ] **Step 0: omlx venv에 `xgrammar==0.2.9`을 설치한다**
 
@@ -231,19 +231,19 @@ Run: `omlx restart`
 
 - [ ] **Step 1: model 설정을 켠다**
 
-Run: `curl -s -X PUT http://127.0.0.1:8000/admin/api/models/Qwen4-35B-A3B-oQ4e-mtp/settings -H 'Content-Type: application/json' -d '{"trust_remote_code": true, "is_pinned": true, "qwen4_ple_ssd_offload": true}'`
+Run: `curl -s -X PUT http://127.0.0.1:18080/admin/api/models/Qwen4-35B-A3B-oQ4e-mtp/settings -H 'Content-Type: application/json' -d '{"trust_remote_code": true, "is_pinned": true, "qwen4_ple_ssd_offload": true}'`
 Expected: `"success":true`
 
 - [ ] **Step 2: load한다**
 
 `is_pinned`을 켰으면 omlx가 재시작할 때 미리 올린다. 그래서 직접 load하면 아래처럼 409가 돌아올 수 있다.
 Run: `omlx restart`
-Run: `curl -s http://127.0.0.1:8000/health | jq -c '.engine_pool | {loaded_count, current_model_memory}'`
+Run: `curl -s http://127.0.0.1:18080/health | jq -c '.engine_pool | {loaded_count, current_model_memory}'`
 Expected: `"loaded_count":1`, memory 약 23.5GB
 
 - [ ] **Step 3: omlx에 직접 질문한다**
 
-Run: `curl -s -m 600 -X POST http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"Qwen4-35B-A3B-oQ4e-mtp","messages":[{"role":"user","content":"안녕"}],"max_tokens":32}'`
+Run: `curl -s -m 600 -X POST http://127.0.0.1:18080/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"Qwen4-35B-A3B-oQ4e-mtp","messages":[{"role":"user","content":"안녕"}],"max_tokens":32}'`
 Expected: HTTP 200, `choices[0].message.content`가 비어 있지 않다.
 
 - [ ] **Step 4: memory 상태를 기록한다**
