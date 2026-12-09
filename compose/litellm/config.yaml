@@ -5,3 +5,13 @@ model_list:
       model: openai/Qwen4-35B-A3B-oQ4e-mtp
       api_base: http://host.docker.internal:18080/v1
       api_key: sk-dummy
+  - model_name: qwen3-asr-1.7b
+    litellm_params:
+      model: openai/Qwen3-ASR-1.7B-8bit
+      api_base: http://host.docker.internal:18080/v1
+      api_key: sk-dummy
+  - model_name: qwen3-tts-1.7b
+    litellm_params:
+      model: openai/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit
+      api_base: http://host.docker.internal:18080/v1
+      api_key: sk-dummy

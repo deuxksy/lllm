@@ -4,10 +4,11 @@ LiteLLM 기반 LLM 프록시 프로젝트의 공통 개발, 배포 및 운영 �
 
 ## Project
 
-axiom(Mac)의 omlx가 올린 `Qwen4-35B-A3B-oQ4e-mtp` model 하나를 LiteLLM이 `qwen4-35b-a3b` 이름으로 tailnet에 제공한다.
+axiom(Mac)의 omlx에서 실행하는 Qwen4 채팅 model과 Qwen3 음성 model 두 개를 LiteLLM이 tailnet에 제공한다.
 요청 경로에는 인증을 두지 않는다. 접근은 tailnet identity에 맡긴다.
 
 요청 경로: client(예: eve), Aperture(`ai.bun-bull.ts.net`), `axiom:4000`(tailscale serve), LiteLLM(OrbStack K8s), omlx(`127.0.0.1:18080`), model.
+STT·TTS 요청은 client에서 `axiom:4000`(tailscale serve), LiteLLM, omlx 순으로 보낸다.
 
 ## Commands
 
@@ -21,7 +22,7 @@ curl -s http://127.0.0.1:18080/health | jq -c '.engine_pool'  # model_count, loa
 curl http://127.0.0.1:18080/v1/models
 ```
 
-- `loaded_count`가 0이면 다음 요청이 load를 기다린다. Model은 pinned라 재시작 뒤 10~30초 안에 다시 올라온다.
+- `loaded_count`가 0이면 다음 요청이 load를 기다린다. 세 model은 pinned라 재시작할 때 미리 올라온다.
 - 재시작 뒤 첫 요청은 warm-up 때문에 느리다. 실측으로 첫 요청은 39 tok/s, 두 번째는 61 tok/s였다.
 
 ### tailscale serve (axiom)
@@ -49,7 +50,8 @@ tests/chat-check.sh http://127.0.0.1:18080 Qwen4-35B-A3B-oQ4e-mtp    # omlx
 tests/chat-check.sh http://127.0.0.1:32401 qwen4-35b-a3b               # LiteLLM NodePort
 tests/chat-check.sh http://axiom.bun-bull.ts.net:4000 qwen4-35b-a3b    # tailnet
 tests/chat-check.sh http://ai.bun-bull.ts.net qwen4-35b-a3b            # Aperture
-bash tests/litellm-config-check.sh && bash tests/tailscale-serve-test.sh && bash tests/chat-check-test.sh
+tests/audio-check.sh                                               # STT·TTS 왕복
+bash tests/litellm-config-check.sh && bash tests/tailscale-serve-test.sh && bash tests/chat-check-test.sh && bash tests/audio-check-test.sh
 ```
 
 `/health/liveliness`과 `/v1/models`은 omlx가 내려가 있어도 200을 돌려준다. 경로가 살아 있는지는 `tests/chat-check.sh`로 본다.
@@ -72,6 +74,16 @@ kubectl --context orbstack logs -n lllm -l app=litellm --tail=50
 ### 모델 라우팅
 - `qwen4-35b-a3b`: `openai/Qwen4-35B-A3B-oQ4e-mtp`, `api_base http://host.docker.internal:18080/v1` (axiom의 omlx)
 
+- `qwen3-asr-1.7b` — `openai/Qwen3-ASR-1.7B-8bit`, 위와 같은 `api_base`.
+- `qwen3-tts-1.7b` — `openai/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`, 위와 같은 `api_base`.
+
+### STT·TTS 경로
+
+| 요청 | omlx model | 인증 |
+| :--- | :--- | :--- |
+| `POST /v1/audio/transcriptions` | `Qwen3-ASR-1.7B-8bit` | 없음 |
+| `POST /v1/audio/speech` | `Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit` | 없음 |
+
 ### 요청 경로와 노출
 
 | 구간 | 주소 | 인증 |
@@ -85,6 +97,8 @@ kubectl --context orbstack logs -n lllm -l app=litellm --tail=50
 - Compose 경로는 `127.0.0.1:32400:4000`으로 loopback에만 publish한다.
 
 ### omlx 운용
+- 2026-12-10 axiom 실측에서 omlx 재시작 후 세 model이 올라오기까지 24초 걸렸다. `current_model_memory`는 28,635,397,602바이트(26.7GiB)였다. 재시작 뒤 omlx 직접 호출에서 첫 TTS는 3.42초, 첫 STT는 0.87초 걸렸다.
+- Qwen3 음성 model 두 개는 `is_pinned: true`로 설정한다. 설치 절차는 [Qwen3 STT·TTS 계획](../docs/superpowers/plans/2026-12-10-qwen3-asr-tts-litellm.md)에 있다.
 - Model은 `~/.omlx/models/mlx-community/Qwen4-35B-A3B-oQ4e-mtp`에 있고 omlx admin API(`POST /admin/api/hf/download`)로 내려받는다. 적용한 revision은 `b2ba2a33a33b9885ec2795ad418bcf54735499d1`이다.
 - 최초 설정(`~/.omlx/settings.json` 값, model download, `xgrammar` 설치, model 설정)의 명령 순서는 `docs/superpowers/plans/2026-12-09-omlx-qwen4-litellm-aperture.md`를 따른다.
 - omlx venv에 `xgrammar==0.2.9`이 있어야 이 model이 load된다. Model의 remote tokenizer code가 import하고, transformers는 그 import를 실제로 실행해 검증한다. 설치 명령은 아래와 같고 torch가 함께 들어온다. omlx를 재설치하거나 upgrade하면 다시 설치한다.
@@ -127,6 +141,10 @@ curl -X PUT http://127.0.0.1:18080/admin/api/models/Qwen4-35B-A3B-oQ4e-mtp/setti
 - 2026-12-09 초기에는 brew 관리 모드가 멈춰 별도 launchd agent(`macos/`)를 썼다. cache를 내장 disk로 옮긴 뒤 brew 관리 모드가 정상 동작해서 그 agent는 지웠다.
 
 ## Gotchas
+
+- Qwen4가 생성한 한국어 시를 LiteLLM에서 Sohee로 읽고 받아쓴 실측에서 20.96초 WAV를 얻었다. 공백과 문장부호를 제거한 뒤 문자 편집 거리는 9/95(9.47%)였다.
+- Aperture의 `/v1/audio/*`는 HTTP 405를 반환한다. 음성은 LiteLLM 주소로 호출한다.
+- omlx의 추천 목록은 Hugging Face 인기 집계다. 예를 들어 `cohere_asr_v2`는 현재 환경에서 load되지 않는다.
 
 - `~/.cache`의 entry를 external volume으로 연결한 symlink로 두면 launchd agent는 그 아래 directory를 열 때 block된다. `/Volumes/SATA`로 연결된 `~/.cache/huggingface`에서 확인했다. 2026-12-09에 내장 disk의 실제 directory(1.5GB)로 바꿨고 omlx는 그대로 쓴다. `~/.cache/moss-models`(`/Volumes/SATA`)와 `~/.cache/uv`, `~/.cache/codex-runtimes`(`/Volumes/SSD`)는 아직 symlink다.
 - launchd agent가 멈추면 `sample <pid>`로 main thread가 `open()`에 걸려 있는지 확인한다. external volume symlink 아래를 열고 있으면 그 cache를 내장 disk의 실제 directory로 옮긴다.
