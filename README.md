@@ -1,6 +1,6 @@
 # LLM Proxy (LiteLLM)
 
-axiom(Mac)의 omlx가 올린 Qwen4-35B-A3B 모델을 OrbStack K8s의 LiteLLM이 받아 Tailscale 사설망에 제공하는 LLM 프록시입니다. Tailscale Aperture를 거쳐 tailnet의 다른 머신에서 OpenAI 호환 API로 호출할 수 있습니다. 요청 경로에는 인증이 없고, 접근은 tailnet identity로 제한됩니다.
+axiom(Mac)의 omlx가 올린 Qwen4 채팅 모델과 Qwen3 음성 모델을 OrbStack K8s의 LiteLLM이 받아 Tailscale 사설망에 제공하는 LLM 프록시입니다. 채팅은 Tailscale Aperture를 지원하고, 음성 API는 tailnet에서 LiteLLM 주소로 호출합니다. 요청 경로에는 인증이 없고, 접근은 tailnet identity로 제한됩니다.
 
 ---
 
@@ -16,6 +16,8 @@ axiom(Mac)의 omlx가 올린 Qwen4-35B-A3B 모델을 OrbStack K8s의 LiteLLM이 
 ## 📖 모델 목록
 
 - `qwen4-35b-a3b`: `mlx-community/Qwen4-35B-A3B-oQ4e-mtp` (4-bit, axiom의 omlx에서 실행)
+- `qwen3-asr-1.7b` — `mlx-community/Qwen3-ASR-1.7B-8bit` (STT)
+- `qwen3-tts-1.7b` — `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit` (TTS)
 
 ---
 
@@ -36,7 +38,7 @@ omlx start
 curl -s http://127.0.0.1:18080/health
 ```
 
-`~/.omlx/settings.json`의 `server.port`는 `18080`이어야 합니다. `8000`은 kubelogin이 쓰는 port입니다(이유는 [`.ai/RULES.md`](./.ai/RULES.md)의 Gotchas). `health`의 `loaded_count`가 1이어야 합니다. 재시작 뒤 model이 올라오는 데 10~30초 걸립니다. Model은 omlx admin API(`POST /admin/api/hf/download`)로 내려받습니다. 이 model은 `trust_remote_code`를 켜야 하고, omlx 환경에 `xgrammar`가 있어야 load됩니다. 명령은 [`.ai/RULES.md`](./.ai/RULES.md)에 있습니다.
+`~/.omlx/settings.json`의 `server.port`는 `18080`이어야 합니다. `8000`은 kubelogin이 쓰는 port입니다(이유는 [`.ai/RULES.md`](./.ai/RULES.md)의 Gotchas). `health`의 `model_count`와 `loaded_count`가 모두 3이어야 합니다. Model은 omlx admin API(`POST /admin/api/hf/download`)로 내려받습니다. Qwen4는 `trust_remote_code`를 켜야 하고, omlx 환경에 `xgrammar`가 있어야 load됩니다. 명령은 [`.ai/RULES.md`](./.ai/RULES.md)에 있습니다.
 
 ### 2. LiteLLM (Kubernetes)
 
@@ -52,9 +54,10 @@ image pull이 느리면 `rollout status`가 timeout할 수 있습니다. pod가 
 ```bash
 scripts/tailscale-serve.sh on
 tests/chat-check.sh http://axiom.bun-bull.ts.net:4000 qwen4-35b-a3b
+tests/audio-check.sh
 ```
 
-`-> http=200`이 나와야 합니다. `/v1/models`는 omlx가 내려가 있어도 200을 돌려주므로, 경로가 살아 있는지 확인할 때는 쓰지 않습니다.
+채팅은 `http=200`, 음성 왕복은 `tts=200 asr=200 text=안녕하세요`가 나와야 합니다. `/v1/models`는 omlx가 내려가 있어도 200을 돌려주므로, 경로가 살아 있는지 확인할 때는 쓰지 않습니다.
 
 ---
 
@@ -74,7 +77,20 @@ curl http://axiom.bun-bull.ts.net:4000/v1/chat/completions \
   -d '{"model":"qwen4-35b-a3b","messages":[{"role":"user","content":"안녕하세요"}]}'
 ```
 
+음성 합성은 WAV를 저장하고, 받아쓰기는 그 WAV를 업로드합니다.
+
+```bash
+curl --fail-with-body http://axiom.bun-bull.ts.net:4000/v1/audio/speech \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"qwen3-tts-1.7b","input":"안녕하세요","voice":"Sohee","response_format":"wav"}' \
+  -o hello.wav
+curl --fail-with-body http://axiom.bun-bull.ts.net:4000/v1/audio/transcriptions \
+  -F 'model=qwen3-asr-1.7b' -F 'file=@hello.wav'
+```
+
 ### 2. Tailscale Aperture 설정
+
+Aperture는 OpenAI Chat Completions 경로를 제공합니다. 음성은 위 LiteLLM 주소로 호출합니다.
 
 sylph repo의 `aperture/config.json`에 있는 `LiteLLM` provider 값입니다.
 
@@ -92,13 +108,14 @@ Models: qwen4-35b-a3b
 ```mermaid
 graph LR
   C[client - eve 등] --> A[Aperture - ai.bun-bull.ts.net]
+  C -->|STT·TTS| T
   A --> T[axiom - tailscale serve 4000]
   T --> L[LiteLLM - OrbStack K8s NodePort 32401]
   L --> O[omlx - axiom 127.0.0.1 18080]
-  O --> M[Qwen4-35B-A3B]
+  O --> M[Qwen4·Qwen3]
 ```
 
-- **요청 경로**: client, Aperture(`ai.bun-bull.ts.net`), `axiom:4000`(tailscale serve), LiteLLM(OrbStack K8s), omlx(`127.0.0.1:18080`), model 순으로 지나갑니다.
+- **채팅 요청 경로**: client, Aperture(`ai.bun-bull.ts.net`), `axiom:4000`(tailscale serve), LiteLLM(OrbStack K8s), omlx(`127.0.0.1:18080`), model 순으로 지나갑니다.
 - **인증 없는 구성**: 모든 구간이 tailnet 안에 있어 API key를 두지 않습니다. omlx는 Mac의 loopback에서만 listen하고, LiteLLM의 NodePort `32401`은 `127.0.0.1`에만 bind됩니다. tailnet에는 `tailscale serve`가 `axiom:4000`으로만 내보냅니다.
 - **모델 연결 방식**: 요청의 `model` 값이 LiteLLM 설정의 `model_name`과 일치하면 omlx로 전달합니다. 설정은 `compose/litellm/config.yaml`과 `k8s/configmap.yaml`에 같이 있고 수동으로 동기화합니다.
 
