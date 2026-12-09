@@ -47,6 +47,13 @@ kubectl --context orbstack apply -k k8s/
 kubectl --context orbstack rollout status deployment litellm -n lllm
 ```
 
+기존 배포에서 ConfigMap을 변경했다면 Pod를 재시작한 뒤 완료를 확인합니다.
+
+```bash
+kubectl --context orbstack rollout restart deployment litellm -n lllm
+kubectl --context orbstack rollout status deployment litellm -n lllm
+```
+
 image pull이 느리면 `rollout status`가 timeout할 수 있습니다. pod가 `Running`이 되면 됩니다. Docker Compose로 띄울 때는 `docker compose -f compose/compose.yml up -d`입니다. 이때 주소는 `127.0.0.1:32400`입니다.
 
 ### 3. tailnet 노출
@@ -58,6 +65,13 @@ tests/audio-check.sh
 ```
 
 채팅은 `http=200`, 음성 왕복은 `tts=200 asr=200 text=안녕하세요`가 나와야 합니다. `/v1/models`는 omlx가 내려가 있어도 200을 돌려주므로, 경로가 살아 있는지 확인할 때는 쓰지 않습니다.
+
+mise를 사용한다면 저장소 루트에서 아래 명령을 실행합니다.
+
+```bash
+mise run test          # 로컬 설정 검사와 Shell 테스트
+mise run smoke:audio   # 배포된 LiteLLM의 TTS·STT 왕복 확인
+```
 
 ---
 

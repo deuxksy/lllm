@@ -1,0 +1,7 @@
+[tasks.test]
+description = "LiteLLM 설정과 Shell 테스트를 검증한다"
+run = "bash tests/litellm-config-check.sh && bash tests/tailscale-serve-test.sh && bash tests/chat-check-test.sh && bash tests/audio-check-test.sh"
+
+[tasks."smoke:audio"]
+description = "배포된 LiteLLM에서 TTS·STT 왕복을 확인한다"
+run = "bash tests/audio-check.sh"
