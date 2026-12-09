@@ -4,131 +4,138 @@ LiteLLM 기반 LLM 프록시 프로젝트의 공통 개발, 배포 및 운영 �
 
 ## Project
 
-LiteLLM 기반 LLM 프록시. 로컬 모델(eve, girl, Mac MLX, train-02 vLLM)을 단일 OpenAI 호환 엔드포인트로 통합.
-Tailscale K8s Operator로 `lllm.bun-bull.ts.net:4000` 노출.
+axiom(Mac)의 omlx가 올린 `Qwen4-35B-A3B-oQ4e-mtp` model 하나를 LiteLLM이 `qwen4-35b-a3b` 이름으로 tailnet에 제공한다.
+요청 경로에는 인증을 두지 않는다. 접근은 tailnet identity에 맡긴다.
+
+요청 경로: client(예: eve), Aperture(`ai.bun-bull.ts.net`), `axiom:4000`(tailscale serve), LiteLLM(OrbStack K8s), omlx(`127.0.0.1:8000`), model.
 
 ## Commands
 
+### omlx (axiom)
+```bash
+omlx start     # brew service(sh.brew.omlx) 등록과 시작. 로그인 때 자동 시작된다
+omlx restart
+omlx stop
+brew services list | grep omlx                               # service 상태
+curl -s http://127.0.0.1:8000/health | jq -c '.engine_pool'  # model_count, loaded_count, memory
+curl http://127.0.0.1:8000/v1/models
+```
+
+- `loaded_count`가 0이면 다음 요청이 load를 기다린다. Model은 pinned라 재시작 뒤 10~30초 안에 다시 올라온다.
+- 재시작 뒤 첫 요청은 warm-up 때문에 느리다. 실측으로 첫 요청은 39 tok/s, 두 번째는 61 tok/s였다.
+
+### tailscale serve (axiom)
+```bash
+scripts/tailscale-serve.sh on      # http://axiom:4000 -> 127.0.0.1:32401
+scripts/tailscale-serve.sh status
+scripts/tailscale-serve.sh off
+```
+
 ### 배포 (K8s — 운영)
 ```bash
-sops -d k8s/secret.enc.yaml > k8s/secret.yaml && kubectl --context orbstack apply -k k8s/
+kubectl --context orbstack apply -k k8s/
+kubectl --context orbstack rollout restart deployment litellm -n lllm
 ```
 
 ### 배포 (Docker Compose — 로컬)
 ```bash
-sops -d --input-type dotenv --output-type dotenv compose/.env.encrypted > compose/.env && docker compose -f compose/compose.yml up -d
-```
-
-### Secret 암호화 (변경 시)
-```bash
-sops -e --input-type dotenv --output-type dotenv --age age1qw643dna4spaup6sr5ap0jf039ncjd54e8ekvrfy6p6x96ys2y4qn5vcsy compose/.env > compose/.env.encrypted
-sops -e --age age1qw643dna4spaup6sr5ap0jf039ncjd54e8ekvrfy6p6x96ys2y4qn5vcsy k8s/secret.yaml > k8s/secret.enc.yaml
+docker compose -f compose/compose.yml up -d
 ```
 
 ### 확인
 ```bash
-set -a
-source compose/.env
-set +a
-curl http://lllm.bun-bull.ts.net:4000/v1/models -H "Authorization: Bearer ${LITELLM_MASTER_KEY}"
+curl -s http://127.0.0.1:8000/health | jq -c '.engine_pool'           # loaded_count
+tests/chat-check.sh http://127.0.0.1:8000 Qwen4-35B-A3B-oQ4e-mtp     # omlx
+tests/chat-check.sh http://127.0.0.1:32401 qwen4-35b-a3b               # LiteLLM NodePort
+tests/chat-check.sh http://axiom.bun-bull.ts.net:4000 qwen4-35b-a3b    # tailnet
+curl http://ai.bun-bull.ts.net/v1/models                               # Aperture
+bash tests/litellm-config-check.sh && bash tests/tailscale-serve-test.sh && bash tests/chat-check-test.sh
 ```
 
-### MLX Gemma 서버 (로컬)
-```bash
-APC_ENABLED=1 \
-APC_BLOCK_SIZE=16 \
-APC_NUM_BLOCKS=4096 \
-APC_EXACT_CACHE_ENTRIES=8 \
-mlx_vlm.server \
-  --model lmstudio-community/gemma-4-12B-it-MLX-4bit \
-  --host 0.0.0.0 \
-  --port 8080 \
-  --max-kv-size 131072
-```
+`/health/liveliness`과 `/v1/models`은 omlx가 내려가 있어도 200을 돌려준다. 경로가 살아 있는지는 `tests/chat-check.sh`로 본다.
 
-- `MAX_KV_SIZE`는 `prompt_tokens + max_tokens` 전체 한도다.
-- Hermes는 `context_length: 131072`, `max_tokens: 65536`으로 맞춘다.
-- APC는 기본 비활성화다. 현재 Gemma는 exact-cache path를 사용하며 최근 prompt snapshot을 최대 8개 유지한다.
-- `APC_NUM_BLOCKS`는 block-cache 호환 모델의 최대 65,536-token pool 설정이다.
-- APC는 process 재시작 시 초기화되므로 첫 요청은 cold request다.
-- 반복 요청은 `/v1/cache/stats`의 `exact_hits` 증가로 확인한다. Hermes usage에는 `cached_tokens`가 전달되지 않을 수 있다.
-
-```bash
-curl http://127.0.0.1:8080/health
-curl http://127.0.0.1:8080/v1/cache/stats
-```
-
-### 모델 추가/수정
+### Model 추가/수정
 1. `compose/litellm/config.yaml` 수정
-2. `k8s/configmap.yaml`에도 동일 반영 (두 파일은 수동 동기화)
-3. key가 필요한 모델은 `api_key: os.environ/<KEY>`로 참조하고 `compose/compose.yml`(`environment:`), `compose/.env.encrypted`, `k8s/secret.enc.yaml`에도 반영 (암호화는 "Secret 암호화 (변경 시)" 참조)
-4. Compose: `docker compose -f compose/compose.yml restart`. env를 바꿨으면 "배포 (Docker Compose — 로컬)" 명령으로 재생성 — `restart`는 환경변수를 다시 읽지 않는다
-5. K8s: `kubectl --context orbstack apply -k k8s/` (ConfigMap·Secret 변경 시 파드 재시작 필요 — `kubectl --context orbstack rollout restart deployment litellm -n lllm`)
+2. `k8s/configmap.yaml`에도 동일 반영 (두 파일은 수동 동기화, `tests/litellm-config-check.sh`로 확인)
+3. Compose: `docker compose -f compose/compose.yml restart`
+4. K8s: `kubectl --context orbstack apply -k k8s/` 뒤 `rollout restart deployment litellm -n lllm`
+5. Aperture가 그 model을 쓰려면 sylph repo의 `aperture/config.json`에서 `providers.LiteLLM.models`에 추가
 
 ### K8s 디버깅
 ```bash
 kubectl --context orbstack get pods -n lllm -o wide
 kubectl --context orbstack logs -n lllm -l app=litellm --tail=50
-kubectl --context orbstack get pods -n tailscale  # operator + proxy 파드
 ```
 
 ## Architecture
 
 ### 모델 라우팅
-- **Local** (upstream 폴백 없음): qwen3-vl-4b (eve), qwen3.5-4b (girl), google/gemma-4-12b-it (Mac MLX), qwen3.8-27b (keco-train-02 vLLM, `os.environ/VLLM_API_KEY`)
+- `qwen4-35b-a3b`: `openai/Qwen4-35B-A3B-oQ4e-mtp`, `api_base http://host.docker.internal:8000/v1` (axiom의 omlx)
+
+### 요청 경로와 노출
+
+| 구간 | 주소 | 인증 |
+| :--- | :--- | :--- |
+| Aperture | `http://ai.bun-bull.ts.net` | tailnet identity |
+| tailscale serve | `http://axiom:4000` -> `127.0.0.1:32401` | 없음. tailnet에서만 접근 |
+| LiteLLM (K8s) | Service NodePort `32401` | 없음. `master_key`를 두지 않는다 |
+| omlx | `127.0.0.1:8000` | 없음. `auth.api_key`가 `null` |
+
+- `litellm_params.api_key: sk-dummy`는 placeholder다. `v1.98.0`의 `openai/` provider는 `api_key`가 비면 client를 만들지 못한다. omlx는 key를 설정하지 않았으므로 이 값을 무시한다.
+- Compose 경로는 `127.0.0.1:32400:4000`으로 loopback에만 publish한다.
+
+### omlx 운용
+- Model은 `~/.omlx/models/mlx-community/Qwen4-35B-A3B-oQ4e-mtp`에 있고 omlx admin API(`POST /admin/api/hf/download`)로 내려받는다. 적용한 revision은 `b2ba2a33a33b9885ec2795ad418bcf54735499d1`이다.
+- 최초 설정(`~/.omlx/settings.json` 값, model download, `xgrammar` 설치, model 설정)의 명령 순서는 `docs/superpowers/plans/2026-12-09-omlx-qwen4-litellm-aperture.md`를 따른다.
+- omlx venv에 `xgrammar==0.2.9`이 있어야 이 model이 load된다. Model의 remote tokenizer code가 import하고, transformers는 그 import를 실제로 실행해 검증한다. 설치 명령은 아래와 같고 torch가 함께 들어온다. omlx를 재설치하거나 upgrade하면 다시 설치한다.
+
+```bash
+/opt/homebrew/opt/omlx/libexec/bin/pip install "xgrammar==0.2.9"
+```
+
+- 이 model에만 켠 설정이다. `~/.omlx/model_settings.json`에 저장된다.
+
+| 설정 | 값 | 이유 |
+| :--- | :--- | :--- |
+| `trust_remote_code` | `true` | tokenizer와 processor가 model repo의 Python code를 실행한다 |
+| `is_pinned` | `true` | omlx는 요청이 오면 model을 올린다. pinned라 재시작할 때 미리 올리고 내보내지 않는다 |
+| `qwen4_ple_ssd_offload` | `true` | N-gram table을 SSD에 둬서 memory를 21.3GB로 낮춘다 |
+
+- 설정은 바꾼 뒤 `omlx restart`로 반영한다.
+
+```bash
+curl -X PUT http://127.0.0.1:8000/admin/api/models/Qwen4-35B-A3B-oQ4e-mtp/settings \
+  -H 'Content-Type: application/json' \
+  -d '{"trust_remote_code": true, "is_pinned": true, "qwen4_ple_ssd_offload": true}'
+```
+
+- Memory 실측: offload mode는 21.3GB(`/health`의 `current_model_memory`로는 약 23.5GB), 적재 mode는 33.2GB다. offload mode의 decode는 warm-up 뒤 56~72 tok/s였고 적재 mode가 더 빠르지 않았다. omlx는 시작할 때 남은 memory에 따라 두 mode를 스스로 바꾼다. 그래서 mode를 명시적으로 고정했다.
+- `~/.omlx/settings.json`의 `server.host`는 `127.0.0.1`, `auth.api_key`는 `null`, `auth.skip_api_key_verification`는 `true`다. 추론 API는 key가 없고 loopback bind라서 key 없이 열린다. admin API는 loopback에서 `skip_api_key_verification`가 켜져 있어서 열린다.
 
 ### 두 배포 경로
-- `compose/`: Docker Compose — 로컬 개발/테스트용. 포트 32400→4000
-- `k8s/`: Kubernetes (OrbStack) — 운영. Tailscale Operator로 노출
-
-### Secret 관리
-- SOPS + age로 암호화. age 키는 `~/.config/sops/age/keys.txt`
-- 평문 `.env`, `k8s/secret.yaml`은 `.gitignore` 제외
-- `.sops.yaml`에 파일별 creation_rules 정의
-- `sops exec-env`는 dotenv 포맷 미인식 — 반드시 2단계로 복호화 (`sops -d > .env && docker compose up`)
+- `compose/`: Docker Compose. 로컬 개발·테스트용. `127.0.0.1:32400` -> 4000
+- `k8s/`: Kubernetes (OrbStack). 운영. NodePort `32401`을 `tailscale serve`로 tailnet에 내보낸다
 
 ### K8s 리소스
-- Service에 `tailscale.com/expose: "true"`, `tailscale.com/hostname: "lllm"` annotation으로 Tailscale 노출
-- 헬스체크는 TCP 프로브 사용 (LiteLLM `/health`가 master key 인증 필요)
-- 메모리 limit 1Gi (512Mi에서 OOMKilled 이력)
-- OrbStack NodePort는 localhost(127.0.0.1)에만 바인딩 — Tailscale 외부 접근 불가
+- OrbStack NodePort는 `127.0.0.1`에만 bind된다. tailnet 공개는 `tailscale serve`가 맡는다
+- 헬스체크는 TCP 프로브를 사용한다
+- 메모리 limit은 1Gi다 (512Mi에서 OOMKilled 이력)
 
-### Tailscale ACL 요구사항
-- `tag:k8s-operator`가 `tag:k8s`의 owner여야 함 (`tagOwners`에 `"tag:k8s": ["tag:k8s-operator"]`)
-- OAuth client는 Trust credentials 페이지에서 `Devices Core`, `Auth Keys`, `Services` Write + Tags: `tag:k8s-operator`, `tag:k8s` 할당 필수
-  - 태그 누락: 400 "requested tags are invalid or not permitted"
-  - Scope 누락: 403 "calling actor does not have enough permissions"
-- ACL 정책은 `~/git/sylph/opentofu/policy.hujson`에서 관리
-
-### Tailscale Operator 관리
-```bash
-# 설치
-helm --kube-context orbstack install tailscale-operator tailscale/tailscale-operator -n tailscale --set oauth.clientId=ID --set oauth.clientSecret=SECRET
-
-# 차트 업그레이드 (repo update 후 최신 차트)
-helm repo update tailscale && helm --kube-context orbstack upgrade tailscale-operator tailscale/tailscale-operator -n tailscale --reuse-values
-```
-
-### 완전 삭제 후 재설치
-
-> namespace와 Helm release를 삭제하는 작업이다. 대상 확인과 사용자 승인 후에만 실행한다.
-
-```bash
-# 모든 kubectl/helm 명령에 orbstack context 필수 (ecoai.dxai.kr은 외부 운영)
-kubectl --context orbstack delete namespace lllm tailscale --force --grace-period=0
-# finalizer stuck 시: kubectl --context orbstack replace --raw /api/v1/namespaces/NAME/finalize -f <(kubectl --context orbstack get namespace NAME -o json | jq '.spec.finalizers = []')
-helm --kube-context orbstack uninstall tailscale-operator -n tailscale  # namespace 삭제 후에도 release 잔존
-helm --kube-context orbstack install tailscale-operator tailscale/tailscale-operator -n tailscale --create-namespace --set oauth.clientId=ID --set oauth.clientSecret=SECRET
-sops -d k8s/secret.enc.yaml > k8s/secret.yaml && kubectl --context orbstack apply -k k8s/
-```
-
-- 서비스 5개+ 시 ProxyGroup 전환으로 리소스 절감 가능 (현재는 per-service expose 방식)
+### 과거 구성 (참고)
+- 2026-11까지는 tailscale-operator의 Service expose annotation과 SOPS로 암호화한 `LITELLM_MASTER_KEY`로 운영했다. 당시 절차는 git history(commit `77a72de`)에 있다.
+- 당시 쓰던 Secret file(`k8s/secret.enc.yaml`, `compose/.env.encrypted`)과 `.sops.yaml`은 2026-12-09에 삭제했다. 옛 `LITELLM_MASTER_KEY`는 git history에 남아 있으니 재사용하지 않는다. 인증이 다시 필요하면 새 key로 SOPS 구성을 다시 세팅한다.
+- 2026-12-09 초기에는 brew 관리 모드가 멈춰 별도 launchd agent(`macos/`)를 썼다. cache를 내장 disk로 옮긴 뒤 brew 관리 모드가 정상 동작해서 그 agent는 지웠다.
 
 ## Gotchas
 
-- `/v1/responses`는 backend별로 지원이 다르다 (Z.ai/ModelArk는 미지원, 해당 route는 883d7f7에서 제거). 검증 전까지 Aperture는 `openai chat` 프로토콜 사용
-- `k8s/secret.yaml`은 `.gitignore`에 있어 첫 배포 전 `sops -d`로 생성 필요
-- KUBECONFIG가 `~/.kube/config:~/.kube/ecoai.config`로 다중 context 설정 — 기본 context는 `use-context`로 바뀔 수 있어 가정하지 않는다. OrbStack 배포 시 반드시 `kubectl --context orbstack` 명시 (실수로 `ecoai.dxai.kr` 외부 운영에 배포 방지)
-- K8s namespace 삭제 시 Tailscale finalizer가 stuck될 수 있음 — `kubectl --context orbstack replace --raw .../finalize`로 강제 제거. 이때 `service/litellm`이 `tailscale.com/finalizer`와 함께 남을 수 있으니 재배포 전 `kubectl --context orbstack get svc -n lllm`으로 확인
-- Tailscale Admin에서 이전 오프라인 머신 삭제 후 프록시 StatefulSet + identity secret(`ts-litellm-*-0`) 삭제해야 hostname이 깔끔하게 재등록됨
-- Helm release는 namespace 삭제 후에도 잔존 — 반드시 `helm --kube-context orbstack uninstall` 별도 실행
+- `~/.cache`의 entry를 external volume으로 연결한 symlink로 두면 launchd agent는 그 아래 directory를 열 때 block된다. `/Volumes/SATA`로 연결된 `~/.cache/huggingface`에서 확인했다. 2026-12-09에 내장 disk의 실제 directory(1.5GB)로 바꿨고 omlx는 그대로 쓴다. `~/.cache/moss-models`(`/Volumes/SATA`)와 `~/.cache/uv`, `~/.cache/codex-runtimes`(`/Volumes/SSD`)는 아직 symlink다.
+- launchd agent가 멈추면 `sample <pid>`로 main thread가 `open()`에 걸려 있는지 확인한다. external volume symlink 아래를 열고 있으면 그 cache를 내장 disk의 실제 directory로 옮긴다.
+- 서버는 brew 관리 모드(`omlx start`, `omlx stop`, `omlx restart`)로만 다룬다. `omlx start`가 뜨는데 응답하지 않으면 `~/.cache/huggingface`이 external volume symlink로 되돌아갔는지 먼저 본다. 별도 launchd agent를 함께 두면 port 8000에서 충돌한다.
+- `host.docker.internal`은 OrbStack 안에서 `0.250.250.254`로 풀리고 Mac의 `127.0.0.1` 전용 port까지 닿는다. Docker container와 K8s pod 양쪽에서 확인했다. `host.orbstack.internal`은 더는 동작하지 않는다.
+- ghcr.io에서 LiteLLM image를 pull하는 속도가 이 회선에서는 150KB/s 수준이다. pod가 `ContainerCreating`에 10분 넘게 머물 수 있고, 그동안 `rollout status`는 progress deadline 때문에 실패로 끝난다. pod가 Running이 될 때까지 기다린다.
+- KUBECONFIG가 `~/.kube/config:~/.kube/ecoai.config`로 다중 context 설정이다. OrbStack 배포 시 반드시 `kubectl --context orbstack`을 명시한다 (실수로 `ecoai.dxai.kr` 외부 운영에 배포 방지).
+- namespace가 없으면 그 안의 orphan object에는 write할 수 없다. 삭제가 걸린 `service/litellm`의 finalizer를 걷어내려면 namespace를 먼저 만들어야 한다.
+- Aperture live 설정은 `GET /api/config`으로 가져와 `providers.LiteLLM`만 바꿔 `PUT /api/config`으로 돌려놓는다. 409가 돌아오면 hash를 다시 읽어 다시 보낸다. sylph의 `aperture/config.json`을 push하면 CI가 `scripts/apply-aperture.sh`로 Aperture에 PUT하므로 push 전에 live 설정과 file이 같은지 확인한다.
+- Aperture의 `LiteLLM` provider는 `openai_chat`만 켠다(`openai_responses: false`).
+- 이 model은 thinking mode로 답한다. `max_tokens`가 짧으면 `reasoning_content`만 차고 `content`는 비어 있다.
+- axiom에서 Aperture short name `ai`는 peer가 idle일 때 첫 조회에서 DNS 실패(`Could not resolve host`)나 3~5초 지연이 있다. FQDN `ai.bun-bull.ts.net`은 바로 풀린다.

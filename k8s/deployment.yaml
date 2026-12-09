@@ -19,9 +19,6 @@ spec:
           ports:
             - containerPort: 4000
           args: ["--config", "/app/config.yaml", "--detailed_debug"]
-          envFrom:
-            - secretRef:
-                name: litellm-secrets
           volumeMounts:
             - name: config
               mountPath: /app/config.yaml

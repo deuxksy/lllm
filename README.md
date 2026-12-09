@@ -1,78 +1,97 @@
 # LLM Proxy (LiteLLM)
 
-LiteLLM 기반의 통합 LLM 프록시입니다. 서로 다른 머신에서 돌아가는 로컬 모델(eve·girl의 Qwen, Mac의 Gemma, train-02의 vLLM `qwen3.8-27b`)을 하나의 OpenAI 호환 API 주소로 묶어 제공합니다. Docker Compose(로컬)와 Kubernetes(운영) 두 가지로 배포할 수 있으며, 운영 환경은 Tailscale 사설망을 통해서만 접근할 수 있습니다. API key 같은 민감 정보는 SOPS로 암호화해 Git에서 관리합니다.
+axiom(Mac)의 omlx가 올린 Qwen4-35B-A3B 모델을 OrbStack K8s의 LiteLLM이 받아 Tailscale 사설망에 제공하는 LLM 프록시입니다. Tailscale Aperture를 거쳐 tailnet의 다른 머신에서 OpenAI 호환 API로 호출할 수 있습니다. 요청 경로에는 인증이 없고, 접근은 tailnet identity로 제한됩니다.
 
 ---
 
 ## 📖 문서 목차 (Diátaxis Index)
 
-- 🚀 **[퀵스타트 (Tutorials)](#-배포-quick-start)**: Docker Compose 및 K8s 배포 가이드
+- 🚀 **[퀵스타트 (Tutorials)](#-배포-quick-start)**: omlx, LiteLLM, tailscale serve 실행 가이드
 - 💡 **[사용 가이드 (How-To Guides)](#-api-사용-및-연동)**: API 호출 및 Tailscale Aperture 설정 방법
-- 📖 **[참조 (Reference)](#-모델-목록)**: 지원 모델 라우팅 목록 및 [📂 세부 문서 허브](./docs/README.md)
-- 🔍 **[구조 및 개념 (Explanation)](#-라우팅--보안-개념)**: 모델 연결 방식과 보안 사설망 구조
+- 📖 **[참조 (Reference)](#-모델-목록)**: 모델 목록 및 [📂 세부 문서 허브](./docs/README.md)
+- 🔍 **[구조 및 개념 (Explanation)](#-라우팅--보안-개념)**: 요청 경로와 노출 범위
 
 ---
 
 ## 📖 모델 목록
 
-- `qwen3-vl-4b` (eve:58081), `qwen3.5-4b` (girl:58081), `google/gemma-4-12b-it` (Mac MLX), `qwen3.8-27b` (keco-train-02 vLLM:8000)
+- `qwen4-35b-a3b`: `mlx-community/Qwen4-35B-A3B-oQ4e-mtp` (4-bit, axiom의 omlx에서 실행)
 
 ---
 
 ## 🚀 배포 (Quick Start)
 
-Secret은 SOPS + age로 암호화하여 Git으로 관리되며, 평문 `.env` 및 `k8s/secret.yaml`은 Git 추적에서 제외됩니다.
+세 가지를 차례로 띄웁니다. 모두 axiom에서 실행합니다.
 
-K8s 경로는 cluster에 Tailscale Operator가 설치돼 있어야 `lllm.bun-bull.ts.net` 주소가 노출됩니다.
+### 1. omlx (model 서버)
 
-### Docker Compose (로컬 개발)
-
-```bash
-sops -d --input-type dotenv --output-type dotenv compose/.env.encrypted > compose/.env && docker compose -f compose/compose.yml up -d
-```
-
-### Kubernetes (운영)
+omlx가 아직 없으면 먼저 설치합니다.
 
 ```bash
-sops -d k8s/secret.enc.yaml > k8s/secret.yaml && kubectl --context orbstack apply -k k8s/
+brew tap jundot/omlx https://github.com/jundot/omlx && brew install jundot/omlx/omlx
 ```
+
+```bash
+omlx start
+curl -s http://127.0.0.1:8000/health
+```
+
+`health`의 `loaded_count`가 1이어야 합니다. 재시작 뒤 model이 올라오는 데 10~30초 걸립니다. Model은 omlx admin API(`POST /admin/api/hf/download`)로 내려받습니다. 이 model은 `trust_remote_code`를 켜야 하고, omlx 환경에 `xgrammar`가 있어야 load됩니다. 명령은 [`.ai/RULES.md`](./.ai/RULES.md)에 있습니다.
+
+### 2. LiteLLM (Kubernetes)
+
+```bash
+kubectl --context orbstack apply -k k8s/
+kubectl --context orbstack rollout status deployment litellm -n lllm
+```
+
+image pull이 느리면 `rollout status`가 timeout할 수 있습니다. pod가 `Running`이 되면 됩니다. Docker Compose로 띄울 때는 `docker compose -f compose/compose.yml up -d`입니다. 이때 주소는 `127.0.0.1:32400`입니다.
+
+### 3. tailnet 노출
+
+```bash
+scripts/tailscale-serve.sh on
+tests/chat-check.sh http://axiom.bun-bull.ts.net:4000 qwen4-35b-a3b
+```
+
+`-> http=200`이 나와야 합니다. `/v1/models`는 omlx가 내려가 있어도 200을 돌려주므로, 경로가 살아 있는지 확인할 때는 쓰지 않습니다.
 
 ---
 
 ## 💡 API 사용 및 연동
 
-Tailscale 사설 네트워크 내에서 `http://lllm.bun-bull.ts.net:4000` 주소로 접속합니다.
+Tailscale 사설 네트워크 내에서 `http://axiom.bun-bull.ts.net:4000` 주소로 접속합니다. API key는 필요 없습니다.
 
 ### 1. API 호출 예제
 
-예제는 `compose/.env`가 이미 복호화돼 있다는 전제입니다. 없다면 위 Docker Compose 명령의 `sops -d ... > compose/.env` 부분을 먼저 실행하세요.
-
 ```bash
 # 모델 목록 조회
-set -a && source compose/.env && set +a
-curl http://lllm.bun-bull.ts.net:4000/v1/models -H "Authorization: Bearer ${LITELLM_MASTER_KEY}"
+curl http://axiom.bun-bull.ts.net:4000/v1/models
 
 # Chat Completions
-curl http://lllm.bun-bull.ts.net:4000/v1/chat/completions \
-  -H "Authorization: Bearer ${LITELLM_MASTER_KEY}" \
+curl http://axiom.bun-bull.ts.net:4000/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -d '{"model":"qwen3.8-27b","messages":[{"role":"user","content":"안녕하세요"}]}'
+  -d '{"model":"qwen4-35b-a3b","messages":[{"role":"user","content":"안녕하세요"}]}'
 ```
 
 ### 2. Tailscale Aperture 설정
 
-```yaml
-Base URL: http://lllm.bun-bull.ts.net:4000/v1
-API Key: ${LITELLM_MASTER_KEY}
+sylph repo의 `aperture/config.json`에 있는 `LiteLLM` provider 값입니다.
+
+```text
+Base URL: http://axiom:4000
+API Key: 없음
 Protocol: openai chat
+Models: qwen4-35b-a3b
 ```
 
 ---
 
 ## 🔍 라우팅 & 보안 개념
 
-- **모델 연결 방식**: 요청의 `model` 값이 LiteLLM 설정의 `model_name`과 일치하면 해당 backend 주소로 요청을 전달합니다. backend를 바꾸려면 `compose/litellm/config.yaml`과 `k8s/configmap.yaml`을 함께 수정해야 합니다.
-- **Tailscale 사설망 통합**: K8s Service에 `tailscale.com/expose: "true"` annotation을 적용하여 외부 공개망 노출 없이 Tailscale 전용 사설 주소로만 서빙됩니다.
+- **요청 경로**: client, Aperture(`ai.bun-bull.ts.net`), `axiom:4000`(tailscale serve), LiteLLM(OrbStack K8s), omlx(`127.0.0.1:8000`), model 순으로 지나갑니다.
+- **인증 없는 구성**: 모든 구간이 tailnet 안에 있어 API key를 두지 않습니다. omlx는 Mac의 loopback에서만 listen하고, LiteLLM의 NodePort `32401`은 `127.0.0.1`에만 bind됩니다. tailnet에는 `tailscale serve`가 `axiom:4000`으로만 내보냅니다.
+- **모델 연결 방식**: 요청의 `model` 값이 LiteLLM 설정의 `model_name`과 일치하면 omlx로 전달합니다. 설정은 `compose/litellm/config.yaml`과 `k8s/configmap.yaml`에 같이 있고 수동으로 동기화합니다.
 
 ---
 

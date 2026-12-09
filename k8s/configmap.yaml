@@ -6,27 +6,9 @@ metadata:
 data:
   config.yaml: |
     model_list:
-      # Local models
-      - model_name: qwen3-vl-4b
+      # omlx on axiom, reachable from OrbStack containers and pods
+      - model_name: qwen4-35b-a3b
         litellm_params:
-          model: openai/qwen3-vl-4b
-          api_base: http://eve:58081/v1
+          model: openai/Qwen4-35B-A3B-oQ4e-mtp
+          api_base: http://host.docker.internal:8000/v1
           api_key: sk-dummy
-      - model_name: qwen3.5-4b
-        litellm_params:
-          model: openai/qwen3.5-4b
-          api_base: http://girl:58081/v1
-          api_key: sk-dummy
-      - model_name: google/gemma-4-12b-it
-        litellm_params:
-          model: openai/lmstudio-community/gemma-4-12B-it-MLX-4bit
-          api_base: http://host.docker.internal:8080/v1
-          api_key: sk-dummy
-      - model_name: qwen3.8-27b
-        litellm_params:
-          model: openai/qwen3.8-27b
-          api_base: http://keco-train-02.bun-bull.ts.net:8000/v1
-          api_key: os.environ/VLLM_API_KEY
-
-    general_settings:
-      master_key: os.environ/LITELLM_MASTER_KEY
