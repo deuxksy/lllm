@@ -138,4 +138,5 @@ curl -X PUT http://127.0.0.1:8000/admin/api/models/Qwen4-35B-A3B-oQ4e-mtp/settin
 - Aperture live 설정은 `GET /api/config`으로 가져와 `providers.LiteLLM`만 바꿔 `PUT /api/config`으로 돌려놓는다. 409가 돌아오면 hash를 다시 읽어 다시 보낸다. sylph의 `aperture/config.json`을 push하면 CI가 `scripts/apply-aperture.sh`로 Aperture에 PUT하므로 push 전에 live 설정과 file이 같은지 확인한다.
 - Aperture의 `LiteLLM` provider는 `openai_chat`만 켠다(`openai_responses: false`).
 - 이 model은 thinking mode로 답한다. `max_tokens`가 짧으면 `reasoning_content`만 차고 `content`는 비어 있다.
+- thinking을 끄려면 요청 body에 `"chat_template_kwargs": {"enable_thinking": false}`를 넣는다. `reasoning_effort: "none"`은 이 경로에서 400이다.
 - axiom에서 Aperture short name `ai`는 peer가 idle일 때 첫 조회에서 DNS 실패(`Could not resolve host`)나 3~5초 지연이 있다. FQDN `ai.bun-bull.ts.net`은 바로 풀린다.
