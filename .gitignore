@@ -5,6 +5,15 @@
 .omc/
 .remember/
 
+# Codex
+.codex/
+
+# Serena
+.serena/
+
+# Superpowers
+.superpowers/
+
 # Environment (plain text - use .env.encrypted)
 .env
 k8s/secret.yaml
@@ -12,3 +21,5 @@ k8s/secret.yaml
 # Secrets
 *.pem
 *.key
+
+proxmox-jobs.sqlite3
