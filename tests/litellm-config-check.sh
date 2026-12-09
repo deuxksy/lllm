@@ -34,7 +34,7 @@ CFG="${ROOT}/compose/litellm/config.yaml"
 check "compose config keeps one model" "$(yaml "${CFG}" | jsonget model_list | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)))' 2>/dev/null)" "1"
 check "model_name is qwen4-35b-a3b" "$(yaml "${CFG}" | jsonget model_list.0.model_name)" '"qwen4-35b-a3b"'
 check "model is the omlx model id" "$(yaml "${CFG}" | jsonget model_list.0.litellm_params.model)" '"openai/Qwen4-35B-A3B-oQ4e-mtp"'
-check "api_base reaches omlx through host.docker.internal" "$(yaml "${CFG}" | jsonget model_list.0.litellm_params.api_base)" '"http://host.docker.internal:8000/v1"'
+check "api_base reaches omlx through host.docker.internal" "$(yaml "${CFG}" | jsonget model_list.0.litellm_params.api_base)" '"http://host.docker.internal:18080/v1"'
 check "api_key is the non-secret placeholder" "$(yaml "${CFG}" | jsonget model_list.0.litellm_params.api_key)" '"sk-dummy"'
 check "general_settings is absent so the proxy has no master key" "$(yaml "${CFG}" | jsonget general_settings)" "null"
 

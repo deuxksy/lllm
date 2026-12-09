@@ -10,5 +10,5 @@ data:
       - model_name: qwen4-35b-a3b
         litellm_params:
           model: openai/Qwen4-35B-A3B-oQ4e-mtp
-          api_base: http://host.docker.internal:8000/v1
+          api_base: http://host.docker.internal:18080/v1
           api_key: sk-dummy

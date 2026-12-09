@@ -33,10 +33,10 @@ brew tap jundot/omlx https://github.com/jundot/omlx && brew install jundot/omlx/
 
 ```bash
 omlx start
-curl -s http://127.0.0.1:8000/health
+curl -s http://127.0.0.1:18080/health
 ```
 
-`health`의 `loaded_count`가 1이어야 합니다. 재시작 뒤 model이 올라오는 데 10~30초 걸립니다. Model은 omlx admin API(`POST /admin/api/hf/download`)로 내려받습니다. 이 model은 `trust_remote_code`를 켜야 하고, omlx 환경에 `xgrammar`가 있어야 load됩니다. 명령은 [`.ai/RULES.md`](./.ai/RULES.md)에 있습니다.
+`~/.omlx/settings.json`의 `server.port`는 `18080`이어야 합니다. `8000`은 kubelogin이 쓰는 port입니다(이유는 [`.ai/RULES.md`](./.ai/RULES.md)의 Gotchas). `health`의 `loaded_count`가 1이어야 합니다. 재시작 뒤 model이 올라오는 데 10~30초 걸립니다. Model은 omlx admin API(`POST /admin/api/hf/download`)로 내려받습니다. 이 model은 `trust_remote_code`를 켜야 하고, omlx 환경에 `xgrammar`가 있어야 load됩니다. 명령은 [`.ai/RULES.md`](./.ai/RULES.md)에 있습니다.
 
 ### 2. LiteLLM (Kubernetes)
 
@@ -89,7 +89,7 @@ Models: qwen4-35b-a3b
 
 ## 🔍 라우팅 & 보안 개념
 
-- **요청 경로**: client, Aperture(`ai.bun-bull.ts.net`), `axiom:4000`(tailscale serve), LiteLLM(OrbStack K8s), omlx(`127.0.0.1:8000`), model 순으로 지나갑니다.
+- **요청 경로**: client, Aperture(`ai.bun-bull.ts.net`), `axiom:4000`(tailscale serve), LiteLLM(OrbStack K8s), omlx(`127.0.0.1:18080`), model 순으로 지나갑니다.
 - **인증 없는 구성**: 모든 구간이 tailnet 안에 있어 API key를 두지 않습니다. omlx는 Mac의 loopback에서만 listen하고, LiteLLM의 NodePort `32401`은 `127.0.0.1`에만 bind됩니다. tailnet에는 `tailscale serve`가 `axiom:4000`으로만 내보냅니다.
 - **모델 연결 방식**: 요청의 `model` 값이 LiteLLM 설정의 `model_name`과 일치하면 omlx로 전달합니다. 설정은 `compose/litellm/config.yaml`과 `k8s/configmap.yaml`에 같이 있고 수동으로 동기화합니다.
 

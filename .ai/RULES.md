@@ -7,7 +7,7 @@ LiteLLM 기반 LLM 프록시 프로젝트의 공통 개발, 배포 및 운영 �
 axiom(Mac)의 omlx가 올린 `Qwen4-35B-A3B-oQ4e-mtp` model 하나를 LiteLLM이 `qwen4-35b-a3b` 이름으로 tailnet에 제공한다.
 요청 경로에는 인증을 두지 않는다. 접근은 tailnet identity에 맡긴다.
 
-요청 경로: client(예: eve), Aperture(`ai.bun-bull.ts.net`), `axiom:4000`(tailscale serve), LiteLLM(OrbStack K8s), omlx(`127.0.0.1:8000`), model.
+요청 경로: client(예: eve), Aperture(`ai.bun-bull.ts.net`), `axiom:4000`(tailscale serve), LiteLLM(OrbStack K8s), omlx(`127.0.0.1:18080`), model.
 
 ## Commands
 
@@ -17,8 +17,8 @@ omlx start     # brew service(sh.brew.omlx) 등록과 시작. 로그인 때 자�
 omlx restart
 omlx stop
 brew services list | grep omlx                               # service 상태
-curl -s http://127.0.0.1:8000/health | jq -c '.engine_pool'  # model_count, loaded_count, memory
-curl http://127.0.0.1:8000/v1/models
+curl -s http://127.0.0.1:18080/health | jq -c '.engine_pool'  # model_count, loaded_count, memory
+curl http://127.0.0.1:18080/v1/models
 ```
 
 - `loaded_count`가 0이면 다음 요청이 load를 기다린다. Model은 pinned라 재시작 뒤 10~30초 안에 다시 올라온다.
@@ -44,8 +44,8 @@ docker compose -f compose/compose.yml up -d
 
 ### 확인
 ```bash
-curl -s http://127.0.0.1:8000/health | jq -c '.engine_pool'           # loaded_count
-tests/chat-check.sh http://127.0.0.1:8000 Qwen4-35B-A3B-oQ4e-mtp     # omlx
+curl -s http://127.0.0.1:18080/health | jq -c '.engine_pool'          # loaded_count
+tests/chat-check.sh http://127.0.0.1:18080 Qwen4-35B-A3B-oQ4e-mtp    # omlx
 tests/chat-check.sh http://127.0.0.1:32401 qwen4-35b-a3b               # LiteLLM NodePort
 tests/chat-check.sh http://axiom.bun-bull.ts.net:4000 qwen4-35b-a3b    # tailnet
 curl http://ai.bun-bull.ts.net/v1/models                               # Aperture
@@ -70,7 +70,7 @@ kubectl --context orbstack logs -n lllm -l app=litellm --tail=50
 ## Architecture
 
 ### 모델 라우팅
-- `qwen4-35b-a3b`: `openai/Qwen4-35B-A3B-oQ4e-mtp`, `api_base http://host.docker.internal:8000/v1` (axiom의 omlx)
+- `qwen4-35b-a3b`: `openai/Qwen4-35B-A3B-oQ4e-mtp`, `api_base http://host.docker.internal:18080/v1` (axiom의 omlx)
 
 ### 요청 경로와 노출
 
@@ -79,7 +79,7 @@ kubectl --context orbstack logs -n lllm -l app=litellm --tail=50
 | Aperture | `http://ai.bun-bull.ts.net` | tailnet identity |
 | tailscale serve | `http://axiom:4000` -> `127.0.0.1:32401` | 없음. tailnet에서만 접근 |
 | LiteLLM (K8s) | Service NodePort `32401` | 없음. `master_key`를 두지 않는다 |
-| omlx | `127.0.0.1:8000` | 없음. `auth.api_key`가 `null` |
+| omlx | `127.0.0.1:18080` | 없음. `auth.api_key`가 `null` |
 
 - `litellm_params.api_key: sk-dummy`는 placeholder다. `v1.98.0`의 `openai/` provider는 `api_key`가 비면 client를 만들지 못한다. omlx는 key를 설정하지 않았으므로 이 값을 무시한다.
 - Compose 경로는 `127.0.0.1:32400:4000`으로 loopback에만 publish한다.
@@ -104,7 +104,7 @@ kubectl --context orbstack logs -n lllm -l app=litellm --tail=50
 - 설정은 바꾼 뒤 `omlx restart`로 반영한다.
 
 ```bash
-curl -X PUT http://127.0.0.1:8000/admin/api/models/Qwen4-35B-A3B-oQ4e-mtp/settings \
+curl -X PUT http://127.0.0.1:18080/admin/api/models/Qwen4-35B-A3B-oQ4e-mtp/settings \
   -H 'Content-Type: application/json' \
   -d '{"trust_remote_code": true, "is_pinned": true, "qwen4_ple_ssd_offload": true}'
 ```
@@ -130,7 +130,8 @@ curl -X PUT http://127.0.0.1:8000/admin/api/models/Qwen4-35B-A3B-oQ4e-mtp/settin
 
 - `~/.cache`의 entry를 external volume으로 연결한 symlink로 두면 launchd agent는 그 아래 directory를 열 때 block된다. `/Volumes/SATA`로 연결된 `~/.cache/huggingface`에서 확인했다. 2026-12-09에 내장 disk의 실제 directory(1.5GB)로 바꿨고 omlx는 그대로 쓴다. `~/.cache/moss-models`(`/Volumes/SATA`)와 `~/.cache/uv`, `~/.cache/codex-runtimes`(`/Volumes/SSD`)는 아직 symlink다.
 - launchd agent가 멈추면 `sample <pid>`로 main thread가 `open()`에 걸려 있는지 확인한다. external volume symlink 아래를 열고 있으면 그 cache를 내장 disk의 실제 directory로 옮긴다.
-- 서버는 brew 관리 모드(`omlx start`, `omlx stop`, `omlx restart`)로만 다룬다. `omlx start`가 뜨는데 응답하지 않으면 `~/.cache/huggingface`이 external volume symlink로 되돌아갔는지 먼저 본다. 별도 launchd agent를 함께 두면 port 8000에서 충돌한다.
+- 서버는 brew 관리 모드(`omlx start`, `omlx stop`, `omlx restart`)로만 다룬다. `omlx start`가 뜨는데 응답하지 않으면 `~/.cache/huggingface`이 external volume symlink로 되돌아갔는지 먼저 본다. 별도 launchd agent를 함께 두면 omlx port에서 충돌한다.
+- `~/.omlx/settings.json`의 `server.port`는 `18080`이다. `8000`은 kubelogin(`kubectl oidc-login`)의 기본 listen port라서 비워 둔다. omlx가 `8000`을 쓰면 kubelogin이 `18000`으로 물러나는데, Keycloak `ecoai-k8s`에는 그 redirect URI가 없어서 login page가 `잘못된 매개변수: redirect_uri`로 끝나고 Telepresence와 `kubectl`이 180초씩 멈춘다 (2026-12-09). `18000`도 비워 둔다.
 - `host.docker.internal`은 OrbStack 안에서 `0.250.250.254`로 풀리고 Mac의 `127.0.0.1` 전용 port까지 닿는다. Docker container와 K8s pod 양쪽에서 확인했다. `host.orbstack.internal`은 더는 동작하지 않는다.
 - ghcr.io에서 LiteLLM image를 pull하는 속도가 이 회선에서는 150KB/s 수준이다. pod가 `ContainerCreating`에 10분 넘게 머물 수 있고, 그동안 `rollout status`는 progress deadline 때문에 실패로 끝난다. pod가 Running이 될 때까지 기다린다.
 - KUBECONFIG가 `~/.kube/config:~/.kube/ecoai.config`로 다중 context 설정이다. OrbStack 배포 시 반드시 `kubectl --context orbstack`을 명시한다 (실수로 `ecoai.dxai.kr` 외부 운영에 배포 방지).
