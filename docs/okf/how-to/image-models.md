@@ -54,14 +54,14 @@ graph LR
 
 ## 실행
 
-1. 산출물 folder를 만듭니다. 이름은 `docs/benchmark/outputs/<종류>-<YYYY-MM>/<model>`로 짓습니다. `docs/benchmark/outputs/`는 `.gitignore`에 있어 git에 들어가지 않습니다.
+1. 산출물 folder를 만듭니다. 이름은 `docs/okf/outputs/<종류>-<YYYY-MM>/<model>`로 짓습니다. `docs/okf/outputs/`는 `.gitignore`에 있어 git에 들어가지 않습니다.
 
 2. model마다 한 장을 먼저 만들어 정상 동작과 대략적인 시간을 확인합니다.
 
 3. model을 한 번에 하나씩 실행합니다. prompt 하나의 seed를 한 process에서 함께 만들고, `/usr/bin/time -l`로 시간과 memory를 log에 남깁니다. 아래는 FLUX.2 Klein 4B의 첫 번째 prompt입니다.
 
    ```bash
-   out=docs/benchmark/outputs/image-2026-12/flux2-klein-4b
+   out=docs/okf/outputs/image-2026-12/flux2-klein-4b
    mkdir -p "$out"
    {
      sysctl vm.swapusage
@@ -83,7 +83,7 @@ MFLUX는 seed마다 `<output 이름>_seed_<seed>.png`를 만듭니다. `--output
 log의 `real`은 한 process가 걸린 시간입니다. 장당 시간은 `real`을 그 process에서 만든 seed 수로 나눈 값이고, prompt들의 중앙값을 대표값으로 씁니다. peak memory는 `peak memory footprint` 줄의 최댓값입니다. 아래 script는 산출물 folder에서 성공한 이미지 수와 두 수치를 CSV로 만듭니다.
 
 ```bash
-python3 -I - docs/benchmark/outputs/image-2026-12 <<'EOF'
+python3 -I - docs/okf/outputs/image-2026-12 <<'EOF'
 import os, re, statistics, sys
 
 root = sys.argv[1]
@@ -120,7 +120,7 @@ EOF
 
 ## 결과 기록
 
-1. `docs/benchmark/reference/<종류>-<YYYY-MM>/`를 만들고 아래를 둡니다.
+1. `docs/okf/reference/<종류>-<YYYY-MM>/`를 만들고 아래를 둡니다.
    - 결과 문서(`README.md`): model별 table, 측정 방식, 실행 환경
    - `performance.csv`: 수치 계산 결과
    - prompt file, 채점 양식, 채점 기준, 실행 script

@@ -142,4 +142,4 @@ model 설정에 따라 memory가 달라집니다. Qwen4는 `qwen4_ple_ssd_offloa
    | memory | `/health`의 `current_model_memory` |
    | 정확도 | 맞은 횟수와 실행 횟수 |
 
-2. `docs/benchmark/reference/<종류>-<YYYY-MM>/`에 결과 문서로 두고 [벤치마크 index](../README.md)에 연결합니다.
+2. `docs/okf/reference/<종류>-<YYYY-MM>/`에 결과 문서로 두고 [벤치마크 index](../README.md)에 연결합니다.

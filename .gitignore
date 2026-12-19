@@ -25,4 +25,4 @@ k8s/secret.yaml
 proxmox-jobs.sqlite3
 
 # Generated benchmark outputs
-docs/benchmark/outputs/
+docs/okf/outputs/

@@ -8,7 +8,7 @@ axiom(Mac)의 omlx가 올린 Qwen4 채팅 모델과 Qwen3 음성 모델을 OrbSt
 
 - 🚀 **[퀵스타트 (Tutorials)](#-배포-quick-start)**: omlx, LiteLLM, tailscale serve 실행 가이드
 - 💡 **[사용 가이드 (How-To Guides)](#-api-사용-및-연동)**: API 호출 및 Tailscale Aperture 설정 방법
-- 📖 **[참조 (Reference)](#-모델-목록)**: 모델 목록 및 [📂 세부 문서 허브](./docs/README.md)
+- 📖 **[참조 (Reference)](#-모델-목록)**: 모델 목록, [📂 세부 문서 허브](./docs/README.md) 및 [모델 벤치마크](./docs/okf/README.md)
 - 🔍 **[구조 및 개념 (Explanation)](#-라우팅--보안-개념)**: 요청 경로와 노출 범위
 
 ---
