@@ -38,7 +38,7 @@ check "tts model_name is qwen3-tts-1.7b" "$(yaml "${CFG}" | jsonget model_list.2
 check "tts model is the omlx model id" "$(yaml "${CFG}" | jsonget model_list.2.litellm_params.model)" '"openai/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"'
 check "all models share the omlx api_base" "$(yaml "${CFG}" | python3 -I -c 'import json,sys; print(len({m["litellm_params"]["api_base"] for m in json.load(sys.stdin)["model_list"]}))')" "1"
 check "model_name is qwen4-35b-a3b" "$(yaml "${CFG}" | jsonget model_list.0.model_name)" '"qwen4-35b-a3b"'
-check "model is the omlx model id" "$(yaml "${CFG}" | jsonget model_list.0.litellm_params.model)" '"openai/Qwen4-35B-A3B-oQ4e-mtp"'
+check "model is the omlx model id" "$(yaml "${CFG}" | jsonget model_list.0.litellm_params.model)" '"openai/Qwen4-35B-A3B-Uncensored-MLX-oQ4e"'
 check "api_base reaches omlx through host.docker.internal" "$(yaml "${CFG}" | jsonget model_list.0.litellm_params.api_base)" '"http://host.docker.internal:18080/v1"'
 check "api_key is the non-secret placeholder" "$(yaml "${CFG}" | jsonget model_list.0.litellm_params.api_key)" '"sk-dummy"'
 check "general_settings is absent so the proxy has no master key" "$(yaml "${CFG}" | jsonget general_settings)" "null"

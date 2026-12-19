@@ -9,7 +9,7 @@ data:
       # omlx on axiom, reachable from OrbStack containers and pods
       - model_name: qwen4-35b-a3b
         litellm_params:
-          model: openai/Qwen4-35B-A3B-oQ4e-mtp
+          model: openai/Qwen4-35B-A3B-Uncensored-MLX-oQ4e
           api_base: http://host.docker.internal:18080/v1
           api_key: sk-dummy
       - model_name: qwen3-asr-1.7b

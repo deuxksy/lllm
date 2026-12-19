@@ -15,7 +15,7 @@ axiom(Mac)의 omlx가 올린 Qwen4 채팅 모델과 Qwen3 음성 모델을 OrbSt
 
 ## 📖 모델 목록
 
-- `qwen4-35b-a3b`: `mlx-community/Qwen4-35B-A3B-oQ4e-mtp` (4-bit, axiom의 omlx에서 실행)
+- `qwen4-35b-a3b`: `Qwen4-35B-A3B-Uncensored-MLX-oQ4e` (4-bit, axiom의 omlx에서 실행)
 - `qwen3-asr-1.7b` — `mlx-community/Qwen3-ASR-1.7B-8bit` (STT)
 - `qwen3-tts-1.7b` — `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit` (TTS)
 
