@@ -46,15 +46,17 @@ docker compose -f compose/compose.yml up -d
 ### 확인
 ```bash
 curl -s http://127.0.0.1:18080/health | jq -c '.engine_pool'          # loaded_count
-tests/chat-check.sh http://127.0.0.1:18080 Qwen4-35B-A3B-oQ4e-mtp    # omlx
+tests/chat-check.sh http://127.0.0.1:18080 Qwen4-35B-A3B-Uncensored-MLX-oQ4e  # omlx
 tests/chat-check.sh http://127.0.0.1:32401 qwen4-35b-a3b               # LiteLLM NodePort
 tests/chat-check.sh http://axiom.bun-bull.ts.net:4000 qwen4-35b-a3b    # tailnet
 tests/chat-check.sh http://ai.bun-bull.ts.net qwen4-35b-a3b            # Aperture
 tests/audio-check.sh                                               # STT·TTS 왕복
-bash tests/litellm-config-check.sh && bash tests/tailscale-serve-test.sh && bash tests/chat-check-test.sh && bash tests/audio-check-test.sh
+mise run test                                                      # 설정 검사와 Shell test 네 개
 ```
 
 `/health/liveliness`과 `/v1/models`은 omlx가 내려가 있어도 200을 돌려준다. 경로가 살아 있는지는 `tests/chat-check.sh`로 본다.
+
+`127.0.0.1` 주소의 명령과 `kubectl --context orbstack`은 axiom에서만 동작한다. 다른 host에서는 tailnet 주소로 확인한다.
 
 ### Model 추가/수정
 1. `compose/litellm/config.yaml` 수정
@@ -72,7 +74,7 @@ kubectl --context orbstack logs -n lllm -l app=litellm --tail=50
 ## Architecture
 
 ### 모델 라우팅
-- `qwen4-35b-a3b`: `openai/Qwen4-35B-A3B-oQ4e-mtp`, `api_base http://host.docker.internal:18080/v1` (axiom의 omlx)
+- `qwen4-35b-a3b`: `openai/Qwen4-35B-A3B-Uncensored-MLX-oQ4e`, `api_base http://host.docker.internal:18080/v1` (axiom의 omlx)
 
 - `qwen3-asr-1.7b` — `openai/Qwen3-ASR-1.7B-8bit`, 위와 같은 `api_base`.
 - `qwen3-tts-1.7b` — `openai/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`, 위와 같은 `api_base`.
@@ -97,6 +99,9 @@ kubectl --context orbstack logs -n lllm -l app=litellm --tail=50
 - Compose 경로는 `127.0.0.1:32400:4000`으로 loopback에만 publish한다.
 
 ### omlx 운용
+
+2026-12-20 기준 운영 채팅 model은 `Qwen4-35B-A3B-Uncensored-MLX-oQ4e`다. 아래 실측값과 model 설정은 이전 model(`Qwen4-35B-A3B-oQ4e-mtp`)에서 기록한 것이라, 새 model의 경로·revision·설정과 수치는 axiom에서 다시 확인해 갱신한다.
+
 - 2026-12-10 axiom 실측에서 omlx 재시작 후 세 model이 올라오기까지 24초 걸렸다. `current_model_memory`는 28,635,397,602바이트(26.7GiB)였다. 재시작 뒤 omlx 직접 호출에서 첫 TTS는 3.42초, 첫 STT는 0.87초 걸렸다.
 - Qwen3 음성 model 두 개는 `is_pinned: true`로 설정한다. 설치 절차는 [Qwen3 STT·TTS 계획](../docs/superpowers/plans/2026-12-10-qwen3-asr-tts-litellm.md)에 있다.
 - Model은 `~/.omlx/models/mlx-community/Qwen4-35B-A3B-oQ4e-mtp`에 있고 omlx admin API(`POST /admin/api/hf/download`)로 내려받는다. 적용한 revision은 `b2ba2a33a33b9885ec2795ad418bcf54735499d1`이다.
@@ -158,4 +163,5 @@ curl -X PUT http://127.0.0.1:18080/admin/api/models/Qwen4-35B-A3B-oQ4e-mtp/setti
 - Aperture의 `LiteLLM` provider는 `openai_chat`만 켠다(`openai_responses: false`).
 - 이 model은 thinking mode로 답한다. `max_tokens`가 짧으면 `reasoning_content`만 차고 `content`는 비어 있다.
 - thinking을 끄려면 요청 body에 `"chat_template_kwargs": {"enable_thinking": false}`를 넣는다. `reasoning_effort: "none"`은 이 경로에서 400이다.
+- Aperture와 LiteLLM 주소로 OpenAI `tools` function calling이 동작한다. `finish_reason`이 `tool_calls`로 돌아오고, tool 결과를 돌려주면 이어서 답한다. thinking을 꺼도 동작한다.
 - axiom에서 Aperture short name `ai`는 peer가 idle일 때 첫 조회에서 DNS 실패(`Could not resolve host`)나 3~5초 지연이 있다. FQDN `ai.bun-bull.ts.net`은 바로 풀린다.
