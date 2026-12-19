@@ -56,7 +56,11 @@ mise run test                                                      # 설정 검�
 
 `/health/liveliness`과 `/v1/models`은 omlx가 내려가 있어도 200을 돌려준다. 경로가 살아 있는지는 `tests/chat-check.sh`로 본다.
 
+Model을 측정했으면 결과를 [모델 벤치마크](../docs/okf/README.md)의 절차대로 `docs/okf/reference/`에 남기고 hub에 index한다.
+
 `127.0.0.1` 주소의 명령과 `kubectl --context orbstack`은 axiom에서만 동작한다. 다른 host에서는 tailnet 주소로 확인한다.
+
+axiom 전용 명령은 다른 host에서도 `ssh axiom.bun-bull.ts.net '<명령>'`로 실행할 수 있다.
 
 ### Model 추가/수정
 1. `compose/litellm/config.yaml` 수정
@@ -78,6 +82,7 @@ kubectl --context orbstack logs -n lllm -l app=litellm --tail=50
 
 - `qwen3-asr-1.7b` — `openai/Qwen3-ASR-1.7B-8bit`, 위와 같은 `api_base`.
 - `qwen3-tts-1.7b` — `openai/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`, 위와 같은 `api_base`.
+- 이미지 model은 아직 연결하지 않았다. omlx는 image 생성을 지원하지 않는다(v0.8.7 README의 endpoint 표 기준). 측정 기록은 [모델 벤치마크](../docs/okf/README.md)에 있다.
 
 ### STT·TTS 경로
 
@@ -100,11 +105,11 @@ kubectl --context orbstack logs -n lllm -l app=litellm --tail=50
 
 ### omlx 운용
 
-2026-12-20 기준 운영 채팅 model은 `Qwen4-35B-A3B-Uncensored-MLX-oQ4e`다. 아래 실측값과 model 설정은 이전 model(`Qwen4-35B-A3B-oQ4e-mtp`)에서 기록한 것이라, 새 model의 경로·revision·설정과 수치는 axiom에서 다시 확인해 갱신한다.
+2026-12-20 기준 운영 채팅 model은 `Qwen4-35B-A3B-Uncensored-MLX-oQ4e`다. 아래 실측값과 revision은 이전 model(`Qwen4-35B-A3B-oQ4e-mtp`)에서 기록한 것이라, 새 model에서 다시 확인해 갱신한다. 새 model의 경로와 설정은 2026-12-20에 확인했다. Directory는 `~/.omlx/models/AbusedCookies/Qwen4-35B-A3B-Uncensored-MLX-oQ4e`이고, 아래 세 설정이 모두 `true`로 켜져 있다.
 
 - 2026-12-10 axiom 실측에서 omlx 재시작 후 세 model이 올라오기까지 24초 걸렸다. `current_model_memory`는 28,635,397,602바이트(26.7GiB)였다. 재시작 뒤 omlx 직접 호출에서 첫 TTS는 3.42초, 첫 STT는 0.87초 걸렸다.
 - Qwen3 음성 model 두 개는 `is_pinned: true`로 설정한다. 설치 절차는 [Qwen3 STT·TTS 계획](../docs/superpowers/plans/2026-12-10-qwen3-asr-tts-litellm.md)에 있다.
-- Model은 `~/.omlx/models/mlx-community/Qwen4-35B-A3B-oQ4e-mtp`에 있고 omlx admin API(`POST /admin/api/hf/download`)로 내려받는다. 적용한 revision은 `b2ba2a33a33b9885ec2795ad418bcf54735499d1`이다.
+- 이전 model은 `~/.omlx/models/mlx-community/Qwen4-35B-A3B-oQ4e-mtp`에 있었고 omlx admin API(`POST /admin/api/hf/download`)로 내려받았다. 적용한 revision은 `b2ba2a33a33b9885ec2795ad418bcf54735499d1`이다. 이 directory는 2026-12-20에 지웠다.
 - 최초 설정(`~/.omlx/settings.json` 값, model download, `xgrammar` 설치, model 설정)의 명령 순서는 `docs/superpowers/plans/2026-12-09-omlx-qwen4-litellm-aperture.md`를 따른다.
 - omlx venv에 `xgrammar==0.2.9`이 있어야 이 model이 load된다. Model의 remote tokenizer code가 import하고, transformers는 그 import를 실제로 실행해 검증한다. 설치 명령은 아래와 같고 torch가 함께 들어온다. omlx를 재설치하거나 upgrade하면 다시 설치한다.
 
@@ -148,7 +153,10 @@ curl -X PUT http://127.0.0.1:18080/admin/api/models/Qwen4-35B-A3B-oQ4e-mtp/setti
 ## Gotchas
 
 - Qwen4가 생성한 한국어 시를 LiteLLM에서 Sohee로 읽고 받아쓴 실측에서 20.96초 WAV를 얻었다. 공백과 문장부호를 제거한 뒤 문자 편집 거리는 9/95(9.47%)였다.
-- Aperture의 `/v1/audio/*`는 HTTP 405를 반환한다. 음성은 LiteLLM 주소로 호출한다.
+- Aperture의 `/v1/audio/*`와 `/v1/images/generations`는 HTTP 405를 반환한다(이미지는 2026-12-20 실측, model명과 무관). 음성은 LiteLLM 주소로 호출한다.
+- LiteLLM 1.98.0의 `POST /v1/images/generations`은 살아 있고 `model_list`의 `openai/` model `api_base`로 요청을 넘긴다. `model`이 없으면 400이다. `openai/` 뒤가 LiteLLM이 모르는 이름이면 `response_format`을 `UnsupportedParamsError`로 거절한다(2026-12-20 실측).
+- axiom 내장 disk는 model file로 쉽게 찬다. 2026-12-20에 460 GiB 중 13 GiB만 남았었다. 큰 file을 내려받기 전에 `df -h /System/Volumes/Data`로 여유를 본다.
+- ssh로 넘긴 script에서 server를 background로 띄울 때는 `< /dev/null`을 붙인다. 붙이지 않으면 server가 stdin의 나머지 script를 읽어 버린다. `/usr/bin/time`으로 감싼 server는 `pgrep -f`가 wrapper를 잡으므로 `lsof -nP -iTCP:<port> -sTCP:LISTEN -t`로 찾는다(2026-12-20).
 - omlx의 추천 목록은 Hugging Face 인기 집계다. 예를 들어 `cohere_asr_v2`는 현재 환경에서 load되지 않는다.
 
 - `~/.cache`의 entry를 external volume으로 연결한 symlink로 두면 launchd agent는 그 아래 directory를 열 때 block된다. `/Volumes/SATA`로 연결된 `~/.cache/huggingface`에서 확인했다. 2026-12-09에 내장 disk의 실제 directory(1.5GB)로 바꿨고 omlx는 그대로 쓴다. `~/.cache/moss-models`(`/Volumes/SATA`)와 `~/.cache/uv`, `~/.cache/codex-runtimes`(`/Volumes/SSD`)는 아직 symlink다.
