@@ -11,6 +11,7 @@ axiom에서 텍스트와 이미지 모델을 같은 순서로 측정하고, 그 
 
 - [이미지 모델 벤치마크 2026-12](reference/image-2026-12/README.md) - M1 Max에서 이미지 모델 4종을 비교한 결과와 재현 환경
 - [이미지 모델 채점 기준](reference/image-2026-12/rubric.md) - prompt 준수·구도 확인 항목과 blind 투표 규칙
+- [NSFW 이미지 모델 벤치마크 2026-12](reference/image-2026-12-nsfw/README.md) - M1 Max에서 NSFW LoRA를 얹은 이미지 모델 2종을 비교한 결과와 재현 환경
 
 ## Explanation
 

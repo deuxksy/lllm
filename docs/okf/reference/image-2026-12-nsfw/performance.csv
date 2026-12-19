@@ -1,0 +1,11 @@
+model,prompt,exit_code,wall_seconds_per_image,peak_mlx_gb,seconds_per_step,nsfw_score
+MOSS-Image-SFT-NSFW-LoRA,1,0,87,11.74,9.85,0.987
+MOSS-Image-SFT-NSFW-LoRA,2,0,85,11.74,9.79,1.000
+MOSS-Image-SFT-NSFW-LoRA,3,0,86,11.74,9.80,0.999
+MOSS-Image-SFT-NSFW-LoRA,4,0,84,11.74,9.70,0.998
+MOSS-Image-SFT-NSFW-LoRA,5,0,86,11.74,9.79,0.999
+Qwen-Image-2.1-Turbo-NSFW-LoRA,1,0,87,14.92,8.82,0.999
+Qwen-Image-2.1-Turbo-NSFW-LoRA,2,0,88,14.92,8.79,0.348
+Qwen-Image-2.1-Turbo-NSFW-LoRA,3,0,88,14.92,8.79,0.992
+Qwen-Image-2.1-Turbo-NSFW-LoRA,4,0,88,14.92,8.83,0.032
+Qwen-Image-2.1-Turbo-NSFW-LoRA,5,0,88,14.92,8.78,0.998
