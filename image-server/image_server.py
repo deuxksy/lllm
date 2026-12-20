@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -204,6 +205,8 @@ def kill_tree(child: subprocess.Popen[bytes]) -> None:
 def generate(model: str, prompt: str, width: int, height: int, seed: int, server: 'ImageServer') -> bytes:
     server.inflight += 1
     try:
+        # 누가 folder를 지웠어도 다음 요청은 받는다.
+        server.tmpdir.mkdir(mode=0o700, parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='req-', dir=server.tmpdir) as work:
             prompt_file = Path(work) / 'prompt.txt'
             output_file = Path(work) / 'image.png'
@@ -323,6 +326,10 @@ class ImageServerHandler(BaseHTTPRequestHandler):
                 log(event='mflux_stderr', line=exc.detail)
             reason = 'no image' if exc.exit_code is None else f'exit code {exc.exit_code}'
             status, payload = 500, error_body(f'Image generation failed ({reason})', 'server_error')
+        except Exception:
+            # 예상하지 못한 오류도 응답과 log 줄은 남긴다. 원인은 stderr에만 적는다.
+            traceback.print_exc()
+            status, payload = 500, error_body('Internal server error', 'server_error')
         log(**fields, elapsed=round(time.monotonic() - started, 3), status=status)
         self.send_json(status, payload)
 

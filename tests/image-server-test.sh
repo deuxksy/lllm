@@ -287,4 +287,14 @@ check "sigterm exits cleanly with a helper" "${rc}" "0"
 check "sigterm takes the mflux helper" "$(pgrep -f '^lllm-fake-helper ' > /dev/null && echo alive || echo gone)" "gone"
 SPID=
 
+start_server --exec-timeout 2 --wait-timeout 6 --queue 1
+rm -f "${FAKE}/sleep" "${FAKE}/spawn"
+rm -rf "${T}/tmp"
+check "tmp dir removed at runtime is recreated private and empty" "$(gen flux2-klein-4b x) $(python3 -I -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "${T}/tmp" 2>/dev/null) $(ls -A "${T}/tmp" 2>/dev/null | wc -l | tr -d ' ')" "200 0o700 0"
+chmod 555 "${T}/tmp" 2>/dev/null || true
+before=$(wc -l < "${T}/server.log" | tr -d ' ')
+check "unexpected error answers 500 and leaves one log line" "$(gen flux2-klein-4b x) $(( $(wc -l < "${T}/server.log" | tr -d ' ') - before )) $(err)" "500 1 server_error None None"
+chmod 755 "${T}/tmp" 2>/dev/null || true
+check "server answers after an unexpected error" "$(curl -s "http://127.0.0.1:${PORT}/health")" '{"status":"ok"}'
+
 exit "${fail}"
