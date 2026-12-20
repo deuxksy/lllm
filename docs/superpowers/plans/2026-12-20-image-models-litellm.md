@@ -10,10 +10,12 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-20-image-models-litellm-design.md`
 
+> **실행 기록(2026-12-20):** 이 plan은 Native 방식으로 실행을 마쳤다. 실행 중 실측으로 바뀐 것은 image entry의 `num_retries: 0` 추가, `drop_params` 미적용, 설치 script의 bootout 대기, 예상 못 한 오류의 응답 처리다. 현재 사실은 spec과 `.ai/RULES.md`에 있다.
+
 ## Global Constraints
 
 - Image server는 Python 표준 library만 쓰고 repo `mise.toml`의 Python 3.14로 돈다. `127.0.0.1:18081`만 listen한다. 인증은 없다.
-- API-visible model 이름은 `flux2-klein-4b`, `moss-image-nsfw`다. LiteLLM entry는 `model: openai/<이름>`, `api_base: http://host.docker.internal:18081/v1`, `api_key: sk-dummy`, `timeout: 600`, `max_retries: 0`이다. `general_settings`는 두지 않는다.
+- API-visible model 이름은 `flux2-klein-4b`, `moss-image-nsfw`다. LiteLLM entry는 `model: openai/<이름>`, `api_base: http://host.docker.internal:18081/v1`, `api_key: sk-dummy`, `timeout: 600`, `max_retries: 0`, `num_retries: 0`이다. `general_settings`는 두지 않는다. `num_retries: 0`은 Router 재시도를 끄는 값으로, 실행 중 실측으로 추가했다(spec 6.2).
 - `compose/litellm/config.yaml`과 `k8s/configmap.yaml`의 embedded config는 항상 같아야 한다. LiteLLM image는 `ghcr.io/berriai/litellm:v1.98.0` 그대로다.
 - 운영 `k8s/deployment.yaml`의 `args`에서 `--detailed_debug`를 뺀다. Compose는 그대로 둔다.
 - Aperture 설정과 `tailscale serve` 설정은 바꾸지 않는다.

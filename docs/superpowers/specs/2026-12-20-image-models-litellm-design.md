@@ -21,6 +21,7 @@ tailnet의 client가 eve에서 chat·STT·TTS를 쓰듯이 주소 하나로 imag
 - 사용자 결정(2026-12-20): 운영 LiteLLM(K8s)의 `--detailed_debug`는 끈다. Compose는 그대로 둔다.
 - 사용자 결정(2026-12-20): Image server는 Python으로 만들고 Python은 repo `mise.toml`에 3.14로 고정한다.
 - 이 설계는 Codex로 검증했다(2026-12-20). 그 지적은 6절과 8절에 반영했다.
+- 2026-12-20에 배포하고 측정한 뒤 3절, 6.2, 7, 8절의 재시도와 `drop_params` 항목을 실측대로 고쳤다.
 - Model 선정의 근거는 [이미지 모델 벤치마크 2026-12](../../okf/reference/image-2026-12/README.md), [NSFW 이미지 모델 벤치마크 2026-12](../../okf/reference/image-2026-12-nsfw/README.md), [이미지 server 비교 2026-12](../../okf/reference/image-server-2026-12/README.md)에 있다.
 
 ## 2. 목표와 비목표
@@ -77,7 +78,7 @@ curl -s http://axiom.bun-bull.ts.net:4000/v1/images/generations \
 | Model cache | HF cache는 `~/.cache/huggingface/hub/`, LoRA cache는 `~/Library/Caches/mflux/loras/`에 있다. `HF_HUB_OFFLINE=1`로도 돌아간다 | 2026-12-20 실측 |
 | LiteLLM 전달 | 1.98.0이 `/v1/images/generations`을 `model_list`의 `openai/` + `api_base` model로 넘긴다. `model`이 없으면 400이다 | 2026-12-20 실측 |
 | LiteLLM 지원 항목 | `openai/` 뒤가 `dall-e-*`가 아니면 gpt-image 설정을 쓴다. `n`, `size`, `quality`, `user`, `background`, `moderation`, `output_format`, `output_compression`만 넘긴다. `response_format`과 `style`은 400이다 | `litellm/llms/openai/image_generation/gpt_transformation.py` |
-| LiteLLM 재시도 | 실패하면 기본 2번 다시 보낸다 | `litellm/llms/openai/openai.py`의 `image_generation` |
+| LiteLLM 재시도 | Router는 `num_retries`가 없으면 기본 2번 다시 보내고, SDK client도 5xx와 연결 오류에 2번 다시 보낸다. Image entry의 `num_retries: 0`은 Router 재시도만 끈다. `max_retries: 0`은 SDK client에 전달되지 않는다 | 2026-12-20 실측과 LiteLLM 1.98.0의 `router.py` |
 | Aperture | `POST /v1/images/generations`이 405다 | 2026-12-20 실측 |
 | 운영 log | 운영 K8s와 Compose의 LiteLLM이 모두 `--detailed_debug`로 돈다. Image 요청의 prompt와 응답이 log에 남을 수 있다. 실제로 남는지는 확인하지 않았다 | `k8s/deployment.yaml`의 `args`, `compose/compose.yml` |
 | Python | Repo `mise.toml`의 `[tools]`가 Python 3.14다. Eve는 3.14.11, axiom은 3.14.10이 설치돼 있다 | `mise.toml`, 2026-12-20 `mise ls python` |
@@ -234,6 +235,7 @@ Authorization: Bearer sk-dummy
       api_key: sk-dummy
       timeout: 600
       max_retries: 0
+      num_retries: 0
   - model_name: moss-image-nsfw
     litellm_params:
       model: openai/moss-image-nsfw
@@ -241,12 +243,14 @@ Authorization: Bearer sk-dummy
       api_key: sk-dummy
       timeout: 600
       max_retries: 0
+      num_retries: 0
 ```
 
 - `model_name`은 image server의 `model` 값과 같게 한다.
-- `max_retries: 0`은 LiteLLM의 재시도를 끈다. 켜 두면 실패했을 때 60~85초짜리 생성을 되풀이한다.
+- `num_retries: 0`은 Router의 재시도를 끈다. Router는 이 값이 없으면 기본 2번 다시 보낸다. 켜 두면 실패했을 때 60~85초짜리 생성을 되풀이한다.
+- `max_retries: 0`은 SDK client에 전달되지 않아 효과가 없다. LiteLLM 설정 관례대로 둔다. SDK 재시도(5xx와 연결 오류에 2번)는 1.98.0에서 설정으로 끌 수 없어서 실패한 요청은 최대 3번 실행된다(2026-12-20 실측).
 - `general_settings`는 두지 않는다. 4.3의 이유 때문이다.
-- `timeout`과 `max_retries`는 내 판단이다.
+- `timeout`, `max_retries`, `num_retries`는 내 판단이다.
 - `k8s/deployment.yaml`의 `args`에서 `--detailed_debug`를 뺀다. 운영 pod log에 image 요청의 prompt와 응답이 남지 않게 하기 위해서다. 이것은 사용자 결정이다(2026-12-20). Compose는 로컬 전용이라 그대로 둔다. Debug가 필요하면 잠깐 켰다가 다시 뺀다.
 
 ### 6.3 Image server 운영 (axiom)
@@ -281,7 +285,7 @@ Image server가 쓰는 것은 아래와 같다.
 ## 7. 빌더에게 남긴 것
 
 - 6.1의 `size` 범위에서 MOSS-Image가 실제로 만들 수 있는 크기를 확인한다. MOSS가 거부하는 크기가 있으면 범위를 좁힌다.
-- LiteLLM 1.98.0이 model별 `drop_params`를 image 요청에 적용하는지 확인한다. 적용되면 image model에 켜고, 안 되면 문서에 client이 `response_format`을 보내지 않는다고 적는다.
+- LiteLLM 1.98.0은 image 요청에 model별 `drop_params`를 적용하지 않는다(2026-12-20 실측). 그래서 `README.md`와 `.ai/RULES.md`에 client이 `response_format`과 `style`을 보내지 않는다고 적었다.
 - 240초와 200초, 기다림 2개 한도를 실측에 맞춰 조정한다. 1024×1536 같은 큰 image가 240초 안에 끝나는지 먼저 잰다.
 - Axiom의 repo clone(`~/git/lllm`)을 origin과 맞춘다. 2026-12-20에 `7131847`에 있었고 다섯 file이 수정된 채 남아 있었다. Image server의 code와 plist가 그 clone을 가리킨다.
 - `scripts/image-server.sh`의 `launchctl` 명령을 정한다.
@@ -295,8 +299,8 @@ Image server가 쓰는 것은 아래와 같다.
 | 위험 | 대응 |
 | :--- | :--- |
 | Launchd agent가 Metal이나 cache를 열지 못하고 멈춘다 | 설치 뒤 launchd로 띄운 상태에서 한 장을 만들어 본다. `.ai/RULES.md`의 external volume symlink 항목을 따른다 |
-| Client이 `response_format`이나 `style`을 보내서 요청이 거절된다. 2026-12-20 실측 응답은 400이었다 | `README.md`와 `.ai/RULES.md`에 보내지 않는다고 적는다. Model별 `drop_params`를 확인한다 |
-| LiteLLM이 실패한 요청을 되풀이한다 | `max_retries: 0` |
+| Client이 `response_format`이나 `style`을 보내서 요청이 거절된다. 2026-12-20 실측 응답은 400이었다 | `README.md`와 `.ai/RULES.md`에 보내지 않는다고 적는다. Model별 `drop_params`는 image 요청에 적용되지 않는다(2026-12-20 실측) |
+| LiteLLM이 실패한 요청을 되풀이한다 | `num_retries: 0`으로 Router 재시도를 끈다. `max_retries: 0`은 SDK에 전달되지 않고 SDK 재시도(5xx에 2번)는 설정으로 끌 수 없다. 실패한 요청은 최대 3번 실행된다 |
 | MOSS가 83초 걸려서 client이 timeout한다 | LiteLLM `timeout`은 600초다. `README.md`에 걸리는 시간을 적는다 |
 | Image 생성 중에 omlx chat이 느려진다 | 한 번에 하나만 만든다. NSFW 벤치마크에서 0.25초가 0.57초였다 |
 | MOSS 뒤에 기다린 FLUX.2는 110초 넘게 걸린다 | 60초·120초 기준은 다른 요청이 없을 때의 값이다. `README.md`에 적는다 |
