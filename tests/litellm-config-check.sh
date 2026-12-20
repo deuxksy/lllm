@@ -31,12 +31,20 @@ print(json.dumps(value))
 }
 
 CFG="${ROOT}/compose/litellm/config.yaml"
-check "compose config keeps three models" "$(yaml "${CFG}" | jsonget model_list | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)))' 2>/dev/null)" "3"
+check "compose config keeps five models" "$(yaml "${CFG}" | jsonget model_list | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)))' 2>/dev/null)" "5"
+check "omlx models share the omlx api_base" "$(yaml "${CFG}" | python3 -I -c 'import json,sys; print(len({m["litellm_params"]["api_base"] for m in json.load(sys.stdin)["model_list"][:3]}))')" "1"
+check "image models share the image server api_base" "$(yaml "${CFG}" | python3 -I -c 'import json,sys; print({m["litellm_params"]["api_base"] for m in json.load(sys.stdin)["model_list"][3:]})')" "{'http://host.docker.internal:18081/v1'}"
+check "flux2 model_name is flux2-klein-4b" "$(yaml "${CFG}" | jsonget model_list.3.model_name)" '"flux2-klein-4b"'
+check "flux2 model is the image server model id" "$(yaml "${CFG}" | jsonget model_list.3.litellm_params.model)" '"openai/flux2-klein-4b"'
+check "moss model_name is moss-image-nsfw" "$(yaml "${CFG}" | jsonget model_list.4.model_name)" '"moss-image-nsfw"'
+check "moss model is the image server model id" "$(yaml "${CFG}" | jsonget model_list.4.litellm_params.model)" '"openai/moss-image-nsfw"'
+check "image models use the placeholder api_key" "$(yaml "${CFG}" | python3 -I -c 'import json,sys; print([m["litellm_params"]["api_key"] for m in json.load(sys.stdin)["model_list"][3:]])')" "['sk-dummy', 'sk-dummy']"
+check "image models wait 600 seconds" "$(yaml "${CFG}" | python3 -I -c 'import json,sys; print([m["litellm_params"]["timeout"] for m in json.load(sys.stdin)["model_list"][3:]])')" "[600, 600]"
+check "image models retry nothing" "$(yaml "${CFG}" | python3 -I -c 'import json,sys; print([m["litellm_params"]["max_retries"] for m in json.load(sys.stdin)["model_list"][3:]])')" "[0, 0]"
 check "stt model_name is qwen3-asr-1.7b" "$(yaml "${CFG}" | jsonget model_list.1.model_name)" '"qwen3-asr-1.7b"'
 check "stt model is the omlx model id" "$(yaml "${CFG}" | jsonget model_list.1.litellm_params.model)" '"openai/Qwen3-ASR-1.7B-8bit"'
 check "tts model_name is qwen3-tts-1.7b" "$(yaml "${CFG}" | jsonget model_list.2.model_name)" '"qwen3-tts-1.7b"'
 check "tts model is the omlx model id" "$(yaml "${CFG}" | jsonget model_list.2.litellm_params.model)" '"openai/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"'
-check "all models share the omlx api_base" "$(yaml "${CFG}" | python3 -I -c 'import json,sys; print(len({m["litellm_params"]["api_base"] for m in json.load(sys.stdin)["model_list"]}))')" "1"
 check "model_name is qwen4-35b-a3b" "$(yaml "${CFG}" | jsonget model_list.0.model_name)" '"qwen4-35b-a3b"'
 check "model is the omlx model id" "$(yaml "${CFG}" | jsonget model_list.0.litellm_params.model)" '"openai/Qwen4-35B-A3B-Uncensored-MLX-oQ4e"'
 check "api_base reaches omlx through host.docker.internal" "$(yaml "${CFG}" | jsonget model_list.0.litellm_params.api_base)" '"http://host.docker.internal:18080/v1"'
@@ -55,6 +63,7 @@ check "service nodePort is 32401" "$(yaml "${SVC}" | jsonget spec.ports.0.nodePo
 DEP="${ROOT}/k8s/deployment.yaml"
 check "deployment has no envFrom" "$(grep -c 'envFrom' "${DEP}")" "0"
 check "deployment pins LiteLLM v1.98.0" "$(yaml "${DEP}" | jsonget spec.template.spec.containers.0.image)" '"ghcr.io/berriai/litellm:v1.98.0"'
+check "deployment args have no --detailed_debug" "$(yaml "${DEP}" | jsonget spec.template.spec.containers.0.args)" '["--config", "/app/config.yaml"]'
 
 check "kustomization lists manifests without secret.yaml" "$(yaml "${ROOT}/k8s/kustomization.yaml" | jsonget resources)" '["namespace.yaml", "configmap.yaml", "deployment.yaml", "service.yaml"]'
 

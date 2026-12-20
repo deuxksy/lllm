@@ -22,3 +22,18 @@ data:
           model: openai/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit
           api_base: http://host.docker.internal:18080/v1
           api_key: sk-dummy
+      # image server on axiom, reachable from OrbStack containers and pods
+      - model_name: flux2-klein-4b
+        litellm_params:
+          model: openai/flux2-klein-4b
+          api_base: http://host.docker.internal:18081/v1
+          api_key: sk-dummy
+          timeout: 600
+          max_retries: 0
+      - model_name: moss-image-nsfw
+        litellm_params:
+          model: openai/moss-image-nsfw
+          api_base: http://host.docker.internal:18081/v1
+          api_key: sk-dummy
+          timeout: 600
+          max_retries: 0
