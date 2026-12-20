@@ -5,3 +5,10 @@ run = "bash tests/litellm-config-check.sh && bash tests/tailscale-serve-test.sh 
 [tasks."smoke:audio"]
 description = "배포된 LiteLLM에서 TTS·STT 왕복을 확인한다"
 run = "bash tests/audio-check.sh"
+
+[tools]
+gh = "2.108"
+gitleaks = "8.30"
+jq = "1.8"
+python = "3.14"
+uv = "0.13"

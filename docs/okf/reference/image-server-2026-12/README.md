@@ -3,9 +3,10 @@
 - [결과](#결과)
 - [측정 방법](#측정-방법)
 - [확인한 사실](#확인한-사실)
+- [MFLUX 단일 장 확인](#mflux-단일-장-확인)
 - [재현 환경](#재현-환경)
 
-axiom의 Apple M1 Max(64 GiB)에서 stable-diffusion.cpp의 `sd-server`로 이미지 model 세 종을 돌리고, 같은 host에서 MFLUX 0.25.0로 잰 값과 비교했다. Model은 FLUX.2 Klein 4B, Z-Image Turbo, MOSS-Image SFT에 NSFW LoRA를 얹은 것이다. MFLUX 값은 [이미지 모델 벤치마크 2026-12](../image-2026-12/README.md)와 [NSFW 이미지 모델 벤치마크 2026-12](../image-2026-12-nsfw/README.md)에서 가져왔고 이번에 다시 재지는 않았다. 측정 날짜는 2026-12-20이다.
+axiom의 Apple M1 Max(64 GiB)에서 stable-diffusion.cpp의 `sd-server`로 이미지 model 세 종을 돌리고, 같은 host에서 MFLUX 0.25.0로 잰 값과 비교했다. Model은 FLUX.2 Klein 4B, Z-Image Turbo, MOSS-Image SFT에 NSFW LoRA를 얹은 것이다. MFLUX 값은 [이미지 모델 벤치마크 2026-12](../image-2026-12/README.md)와 [NSFW 이미지 모델 벤치마크 2026-12](../image-2026-12-nsfw/README.md)에서 가져왔고 비교 때에는 다시 재지 않았다. 같은 날 MFLUX로 한 장씩 다시 잰 결과는 [MFLUX 단일 장 확인](#mflux-단일-장-확인)에 있다. 측정 날짜는 2026-12-20이다.
 
 ## 결과
 
@@ -54,6 +55,35 @@ MFLUX로 MOSS-Image와 Qwen-Image를 돌린 NSFW 벤치마크에서는 평소 0.
 - **한 process는 한 model이다.** `GET /v1/models`는 `sd-cpp-local` 하나만 돌려준다. Model을 바꾸려면 process를 따로 띄운다.
 - **Server는 약 4초에 요청을 받는다.** Model은 첫 요청 때 load한다.
 - **VAE decode가 장당 약 7초다.** 셋 다 1024×1024에서 6.66 GiB buffer를 썼다.
+
+## MFLUX 단일 장 확인
+
+MFLUX 0.25.0을 다시 설치하고 model cache를 기본 위치로 옮긴 뒤, 같은 host에서 요청마다 새 process로 한 장씩 다시 만들었다. 위 표의 MFLUX 값은 한 process에서 여러 장을 만들거나 load를 포함한 값이라 측정 방식이 다르다. 요청마다 MFLUX 명령을 실행하는 image server의 예상 시간으로는 이 값이 가깝다.
+
+| Model | 조건 | 한 장 시간 (process 전체) | peak memory footprint |
+| :--- | :--- | :--- | :--- |
+| FLUX.2 Klein 4B | 4단계, 1024×1024, Q4 | 22.93~27.43초 | 5.20 GiB |
+| Z-Image Turbo | 9단계, 1024×1024, Q4 | 77.23초 | 5.47 GiB |
+| MOSS-Image SFT + NSFW LoRA | 8단계, 1024×1024, Q4, LoRA 두 개 | 82.89~83.10초 | 10.80 GiB |
+
+- FLUX.2는 두 번 쟀다. 기본 실행이 27.43초, `HF_HUB_OFFLINE=1` 실행이 22.93초다.
+- MOSS는 세 번 쟀다. 첫 실행은 LoRA 두 개를 내려받느라 192.79초가 걸려 표에서 뺐다. LoRA cache가 생긴 뒤 83.10초, `HF_HUB_OFFLINE=1`로 82.89초다.
+- 시간은 `/usr/bin/time -l`의 `real`이고 memory는 같은 출력의 `peak memory footprint`다. Model load와 image 저장이 시간에 들어 있다.
+- Model은 기본 cache에서 load했다. HF cache는 `~/.cache/huggingface/hub/`, LoRA cache는 `~/Library/Caches/mflux/loras/`이다.
+
+```bash
+B=~/.local/bin
+P='Studio product photograph on a white tabletop. Exactly three objects: two red apples and one blue ceramic mug. All objects are fully visible, separated, with clean soft shadows.'
+
+/usr/bin/time -l "$B/mflux-generate-flux2" --model flux2-klein-4b --width 1024 --height 1024 --steps 4 --seed 42 --prompt "$P" --output flux2.png -q 4 --mlx-cache-limit-gb 2 --compute-precision float16
+/usr/bin/time -l "$B/mflux-generate-z-image-turbo" --model z-image-turbo --width 1024 --height 1024 --steps 9 --seed 42 --prompt "$P" --output zimage.png -q 4 --mlx-cache-limit-gb 2 --compute-precision float16
+/usr/bin/time -l "$B/mflux-generate-moss-image" --model moss-image-sft -q 4 \
+  --lora axiomofmind/Moss-image-nsfw-uncensored-lora:pytorch_lora_weights.safetensors 0.8 \
+  --lora lodestones/MOSS-Image-SFT-8-steps-dmd:lora.safetensors 1.0 \
+  --steps 8 --guidance 1 --prompt "moss_xvstyle, $P" --output moss.png --seed 42 --width 1024 --height 1024 --mlx-cache-limit-gb 2
+```
+
+명령 앞에 `HF_HUB_OFFLINE=1`을 붙이면 network 없이 cache만으로 돌아간다.
 
 ## 재현 환경
 
@@ -119,6 +149,7 @@ SDAPI_EXTRA_JSON='{"steps":8,"cfg_scale":1.0,"lora":[{"path":"moss-nsfw-uncensor
 - `flux2-klein-4b/`, `z-image-turbo/`, `moss-nsfw-lora/`: 측정한 이미지 세 장씩
 - `moss-lora-check/`: LoRA 적용을 확인한 이미지 두 장
 - `raw/`: 실행 log, 측정 때 쓴 script, 원본 JSON
+- `raw/mflux-verify/`: MFLUX로 한 장씩 다시 잰 실행 log
 
 다시 잴 때 주의할 점은 아래와 같다.
 
