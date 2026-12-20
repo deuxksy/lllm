@@ -13,6 +13,7 @@ PORT="$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 
 # 가짜 MFLUX. argv와 prompt file 내용을 FAKE_MFLUX_DIR에 남기고 제어 file에 따라 행동을 바꾼다.
 # sleep: 그 초만큼 잔다. fail: stderr에 한 줄을 쓰고 그 값으로 끝난다. no-output: file을 만들지 않는다.
 # rename: --output 대신 같은 folder의 image_1.png에 쓴다. --no-metadata가 없으면 prompt를 tEXt chunk로 넣는다.
+# spawn: stderr pipe를 물고 남을 helper(lllm-fake-helper)를 하나 띄운다.
 cat > "${T}/bin/mflux-generate-flux2" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -35,6 +36,10 @@ while [ $# -gt 0 ]; do
 done
 cp "${prompt_file}" "${D}/last-call.prompt"
 
+if [ -f "${D}/spawn" ]; then
+  (exec -a lllm-fake-helper sleep 300) &
+  echo $! >> "${D}/helpers"
+fi
 [ ! -f "${D}/sleep" ] || sleep "$(cat "${D}/sleep")"
 [ ! -f "${D}/fail" ] || { echo "secret-stderr: the prompt was here" >&2; exit "$(cat "${D}/fail")"; }
 [ ! -f "${D}/no-output" ] || exit 0
@@ -95,7 +100,7 @@ stop_server() {
     SPID=
   fi
 }
-trap 'stop_server; [ -d "${T}" ] && rm -rf "${T}"' EXIT
+trap 'stop_server; for pid in $(cat "${FAKE}/helpers" 2>/dev/null); do kill "${pid}" 2>/dev/null || true; done; [ -d "${T}" ] && rm -rf "${T}"' EXIT
 
 post() {
   curl -sS -m 30 -o "${T}/resp" -w '%{http_code}' -X POST "http://127.0.0.1:${PORT}/v1/images/generations" -H 'Content-Type: application/json' "$@"
@@ -200,5 +205,86 @@ gen flux2-klein-4b "${P}" seed=7 > /dev/null
 check "one log line per request" "$(( $(wc -l < "${T}/server.log" | tr -d ' ') - before ))" "1"
 check "log line has no prompt" "$(grep -c "${P}" "${T}/server.log")" "0"
 check "log line has model size seed and status" "$(tail -1 "${T}/server.log" | python3 -I -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d["model"], d["size"], d["seed"], d["status"], sorted(d))')" "flux2-klein-4b 1024x1024 7 200 ['elapsed', 'model', 'seed', 'size', 'status', 'ts']"
+
+stop_server
+start_server --exec-timeout 2 --wait-timeout 6 --queue 1
+
+printf 3 > "${FAKE}/sleep"
+check "mflux over the exec timeout is 504" "$(gen flux2-klein-4b x) $(err)" "504 server_error None None"
+sleep 1
+check "timed-out mflux is killed" "$(pgrep -f "${T}/bin/mflux-generate" > /dev/null && echo alive || echo gone)" "gone"
+check "timed-out request leaves no temp file" "$(ls -A "${T}/tmp" | wc -l | tr -d ' ')" "0"
+
+printf 1 > "${FAKE}/sleep"
+: > "${FAKE}/timeline"
+(gen flux2-klein-4b x > "${T}/A.code") & APID=$!; sleep 0.2
+(gen flux2-klein-4b x > "${T}/B.code") & BPID=$!; sleep 0.2
+check "third request is 503 at once" "$(gen flux2-klein-4b x)" "503"
+wait "${APID}" "${BPID}" || true
+check "first request succeeds" "$(cat "${T}/A.code")" "200"
+check "waiting request still succeeds" "$(cat "${T}/B.code")" "200"
+check "requests never overlap" "$(awk '{print $1}' "${FAKE}/timeline" | tr '\n' ' ')" "start end start end "
+
+stop_server
+start_server --exec-timeout 30 --wait-timeout 0.5 --queue 1
+printf 2 > "${FAKE}/sleep"
+(gen flux2-klein-4b x > "${T}/A.code") & APID=$!; sleep 0.2
+check "request over the wait timeout is 503" "$(gen flux2-klein-4b x) $(err)" "503 server_error None None"
+wait "${APID}" || true
+
+printf 1 > "${FAKE}/sleep"
+rc=0
+curl -s -m 0.3 -o /dev/null -X POST "http://127.0.0.1:${PORT}/v1/images/generations" -H 'Content-Type: application/json' -d '{"model":"flux2-klein-4b","prompt":"x"}' || rc=$?
+check "client gives up first" "${rc}" "28"
+sleep 2
+check "client disconnect leaves the server alive" "$(curl -s "http://127.0.0.1:${PORT}/health")" '{"status":"ok"}'
+check "client disconnect leaves no temp file" "$(ls -A "${T}/tmp" | wc -l | tr -d ' ')" "0"
+check "client disconnect leaves no traceback" "$(grep -c Traceback "${T}/server.err")" "0"
+
+check "short body is 400" "$(python3 -I - "${PORT}" <<'PY'
+import socket, sys
+s = socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=5)
+crlf = bytes([13, 10])
+s.sendall(b"POST /v1/images/generations HTTP/1.1" + crlf + b"Host: x" + crlf + b"Content-Type: application/json" + crlf + b"Content-Length: 100" + crlf + crlf + b'{"model":')
+s.shutdown(socket.SHUT_WR)
+head = b""
+while crlf + crlf not in head:
+    chunk = s.recv(4096)
+    if not chunk:
+        break
+    head += chunk
+print(head.split(b" ")[1].decode())
+PY
+)" "400"
+
+printf 30 > "${FAKE}/sleep"
+(gen flux2-klein-4b x > /dev/null) & sleep 0.5
+kill -9 "${SPID}"; wait "${SPID}" 2>/dev/null || true
+echo stale > "${T}/tmp/stale.txt"
+check "killed server leaves an orphan mflux" "$(pgrep -f "${T}/bin/mflux-generate" > /dev/null && echo alive || echo gone)" "alive"
+start_server --exec-timeout 2 --wait-timeout 6 --queue 1
+check "startup removes stale temp files" "$(ls -A "${T}/tmp" | wc -l | tr -d ' ')" "0"
+check "temp dir is private to the owner" "$(python3 -I -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "${T}/tmp")" "0o700"
+check "startup kills the orphan mflux" "$(pgrep -f "${T}/bin/mflux-generate" > /dev/null && echo alive || echo gone)" "gone"
+
+printf 30 > "${FAKE}/sleep"
+(gen flux2-klein-4b x > /dev/null) & sleep 0.5
+kill -TERM "${SPID}"; rc=0; wait "${SPID}" || rc=$?
+check "sigterm exits cleanly" "${rc}" "0"
+check "sigterm kills the mflux child" "$(pgrep -f "${T}/bin/mflux-generate" > /dev/null && echo alive || echo gone)" "gone"
+check "sigterm leaves no temp file" "$(ls -A "${T}/tmp" | wc -l | tr -d ' ')" "0"
+SPID=
+
+start_server --exec-timeout 2 --wait-timeout 6 --queue 1
+: > "${FAKE}/spawn"; printf 5 > "${FAKE}/sleep"
+check "504 arrives even when a helper outlives mflux" "$(gen flux2-klein-4b x) $(err)" "504 server_error None None"
+sleep 1
+check "timed-out mflux takes its helper" "$(pgrep -f '^lllm-fake-helper ' > /dev/null && echo alive || echo gone)" "gone"
+printf 30 > "${FAKE}/sleep"
+(gen flux2-klein-4b x > /dev/null) & sleep 0.5
+kill -TERM "${SPID}"; rc=0; wait "${SPID}" || rc=$?
+check "sigterm exits cleanly with a helper" "${rc}" "0"
+check "sigterm takes the mflux helper" "$(pgrep -f '^lllm-fake-helper ' > /dev/null && echo alive || echo gone)" "gone"
+SPID=
 
 exit "${fail}"

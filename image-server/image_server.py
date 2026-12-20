@@ -7,9 +7,11 @@ import json
 import os
 import random
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -52,6 +54,14 @@ class ModelNotFound(Exception):
     def __init__(self, model: str):
         super().__init__(model)
         self.model = model
+
+
+class Busy(Exception):
+    pass
+
+
+class GenerationTimeout(Exception):
+    pass
 
 
 @dataclass(frozen=True)
@@ -182,30 +192,85 @@ def is_png(path: Path) -> bool:
         return False
 
 
-def generate(model: str, prompt: str, width: int, height: int, seed: int, tmpdir: Path, exec_timeout: float) -> bytes:
-    with tempfile.TemporaryDirectory(prefix='req-', dir=tmpdir) as work:
-        prompt_file = Path(work) / 'prompt.txt'
-        output_file = Path(work) / 'image.png'
-        # prompt를 argv에 두면 ps로 다른 사용자가 읽는다. 그래서 file로 넘긴다.
-        prompt_file.write_text(MODELS[model].prefix + prompt, encoding='utf-8')
-        command = build_command(model, prompt_file, output_file, width, height, seed)
-        result = subprocess.run(
-            command,
+def kill_tree(child: subprocess.Popen[bytes]) -> None:
+    # 새 session으로 띄웠으니 group째 죽인다. 손자가 pipe를 쥐고 남으면 communicate가 멈춘다.
+    if child.returncode is None:
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def generate(model: str, prompt: str, width: int, height: int, seed: int, server: 'ImageServer') -> bytes:
+    server.inflight += 1
+    try:
+        with tempfile.TemporaryDirectory(prefix='req-', dir=server.tmpdir) as work:
+            prompt_file = Path(work) / 'prompt.txt'
+            output_file = Path(work) / 'image.png'
+            # prompt를 argv에 두면 ps로 다른 사용자가 읽는다. 그래서 file로 넘긴다.
+            prompt_file.write_text(MODELS[model].prefix + prompt, encoding='utf-8')
+            command = build_command(model, prompt_file, output_file, width, height, seed)
+            with subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                env=os.environ | {'HF_HUB_OFFLINE': '1'},
+                start_new_session=True,
+            ) as child:
+                server.child = child
+                try:
+                    _, stderr = child.communicate(timeout=server.exec_timeout)
+                except subprocess.TimeoutExpired:
+                    kill_tree(child)
+                    _, stderr = child.communicate()
+                    raise GenerationTimeout() from None
+                finally:
+                    server.child = None
+            if child.returncode != 0:
+                raise GenerationFailed(child.returncode, last_line(stderr))
+            # MFLUX가 이미 있는 이름을 피해 다른 이름으로 저장할 수 있어 folder에서 찾는다.
+            candidates = [output_file, *sorted(Path(work).glob('*.png'))]
+            image = next((path for path in candidates if is_png(path)), None)
+            if image is None:
+                raise GenerationFailed(None, last_line(stderr))
+            return image.read_bytes()
+    finally:
+        server.inflight -= 1
+
+
+def prepare_tmpdir(tmpdir: Path) -> None:
+    tmpdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmpdir.chmod(0o700)
+    for entry in tmpdir.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink(missing_ok=True)
+
+
+def sweep_orphans(tmpdir: Path) -> int:
+    # 죽은 server가 남긴 MFLUX는 이 folder에 쓰다가 멈춘 것이다. 다음 시작 전에 지운다.
+    try:
+        listing = subprocess.run(
+            ['ps', '-axww', '-o', 'pid=,command='],
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            timeout=exec_timeout,
-            env=os.environ | {'HF_HUB_OFFLINE': '1'},
-            check=False,
-        )
-        if result.returncode != 0:
-            raise GenerationFailed(result.returncode, last_line(result.stderr))
-        # MFLUX가 이미 있는 이름을 피해 다른 이름으로 저장할 수 있어 folder에서 찾는다.
-        candidates = [output_file, *sorted(Path(work).glob('*.png'))]
-        image = next((path for path in candidates if is_png(path)), None)
-        if image is None:
-            raise GenerationFailed(None, last_line(result.stderr))
-        return image.read_bytes()
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return 0
+    killed = 0
+    for line in listing.splitlines():
+        pid_text, _, command = line.strip().partition(' ')
+        if 'mflux-generate-' in command and str(tmpdir) in command and pid_text.isdigit():
+            try:
+                os.kill(int(pid_text), signal.SIGKILL)
+            except OSError:
+                continue
+            killed += 1
+    return killed
 
 
 class ImageServerHandler(BaseHTTPRequestHandler):
@@ -234,12 +299,24 @@ class ImageServerHandler(BaseHTTPRequestHandler):
             request = validate_request(body)
             fields.update(model=request.model, size=f'{request.width}x{request.height}', seed=request.seed)
             server = cast('ImageServer', self.server)
-            image = generate(request.model, request.prompt, request.width, request.height, request.seed, server.tmpdir, server.exec_timeout)
+            if not server.gate.enter():
+                raise Busy
+            if not server.gate.acquire():
+                server.gate.leave()
+                raise Busy
+            try:
+                image = generate(request.model, request.prompt, request.width, request.height, request.seed, server)
+            finally:
+                server.gate.release()
             status, payload = 200, {'created': int(time.time()), 'data': [{'b64_json': base64.b64encode(image).decode()}]}
         except InvalidRequest as exc:
             status, payload = 400, error_body(INVALID_REQUEST_MESSAGES[exc.param], 'invalid_request_error', exc.param)
         except ModelNotFound as exc:
             status, payload = 404, error_body(f"The model '{exc.model}' does not exist", 'invalid_request_error', 'model', 'model_not_found')
+        except Busy:
+            status, payload = 503, error_body('Image server is busy', 'server_error')
+        except GenerationTimeout:
+            status, payload = 504, error_body('Image generation timed out', 'server_error')
         except GenerationFailed as exc:
             # stderr에는 prompt가 섞여 나올 수 있어 응답에는 넣지 않고 log에만 남긴다.
             if exc.detail is not None:
@@ -281,25 +358,53 @@ class ImageServerHandler(BaseHTTPRequestHandler):
 
     def send_json(self, status: int, payload: dict) -> None:
         data = json.dumps(payload, separators=(',', ':')).encode()
-        self.send_response(status)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Content-Length', str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.send_response(status)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            # client이 응답을 기다리지 않고 끊은 것이다. 요청 처리는 이미 끝났다.
+            self.close_connection = True
 
     def log_message(self, _format: str, *_args: object) -> None:
         # 접근 log는 stderr에 요청 path를 적는다. 요청 기록은 stdout의 JSON 한 줄만 남긴다.
         pass
 
 
+class Gate:
+    # slot은 실행 중인 요청 하나와 기다리는 요청을 세어 둔다. run lock은 한 번에 하나만 실행한다.
+    def __init__(self, waiting: int, wait_timeout: float):
+        self._slots = threading.BoundedSemaphore(1 + waiting)
+        self._run_lock = threading.Lock()
+        self._wait_timeout = wait_timeout
+
+    def enter(self) -> bool:
+        return self._slots.acquire(blocking=False)
+
+    def leave(self) -> None:
+        self._slots.release()
+
+    def acquire(self) -> bool:
+        return self._run_lock.acquire(timeout=self._wait_timeout)
+
+    def release(self) -> None:
+        self._run_lock.release()
+        self._slots.release()
+
+
 class ImageServer(ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False
 
-    def __init__(self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler], tmpdir: Path, exec_timeout: float):
+    def __init__(self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler], tmpdir: Path, exec_timeout: float, wait_timeout: float, queue: int):
         super().__init__(address, handler)
         self.tmpdir = tmpdir
         self.exec_timeout = exec_timeout
+        self.gate = Gate(queue, wait_timeout)
+        self.child: subprocess.Popen[bytes] | None = None
+        self.inflight = 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -310,14 +415,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--wait-timeout', type=float, default=WAIT_TIMEOUT)
     parser.add_argument('--queue', type=int, default=QUEUE)
     args = parser.parse_args(argv)
-    server = ImageServer((HOST, args.port), ImageServerHandler, args.tmpdir, args.exec_timeout)
+    prepare_tmpdir(args.tmpdir)
+    killed = sweep_orphans(args.tmpdir)
+    if killed:
+        log(event='sweep', killed=killed)
+    server = ImageServer((HOST, args.port), ImageServerHandler, args.tmpdir, args.exec_timeout, args.wait_timeout, args.queue)
+    stop = threading.Event()
+
+    def request_stop(*_: object) -> None:
+        stop.set()
+
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, request_stop)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     log(event='start', port=server.server_address[1], tmpdir=str(args.tmpdir))
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
+    stop.wait()
+    server.shutdown()
+    child = server.child
+    if child is not None:
+        kill_tree(child)
+    # 죽인 MFLUX가 임시 folder를 정리할 시간을 줘서 다음 시작에 file이 남지 않게 한다.
+    deadline = time.monotonic() + 2
+    while server.inflight and time.monotonic() < deadline:
+        time.sleep(0.05)
+    server.server_close()
     return 0
 
 
