@@ -14,6 +14,19 @@ usage() {
   exit 2
 }
 
+# bootout은 job을 바로 내주지 않는다. 자리가 비기 전에 bootstrap하면 Input/output error다.
+wait_unloaded() {
+  local i
+  for i in $(seq 50); do
+    if ! launchctl print "${DOMAIN}/${LABEL}" > /dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  echo "${LABEL} is still loaded" >&2
+  return 1
+}
+
 render() {
   local python
   # repo의 mise.toml이 고정한 Python이다. 다른 directory에서 부르면 다른 version이 나온다.
@@ -26,7 +39,9 @@ case "${1:-}" in
     mkdir -p "$(dirname "${PLIST}")" "$(dirname "${LOG}")"
     render
     # 이미 load돼 있으면 먼저 내린다. 처음 설치할 때는 실패하는 게 정상이다.
-    launchctl bootout "${DOMAIN}/${LABEL}" 2>/dev/null || true
+    if launchctl bootout "${DOMAIN}/${LABEL}" 2>/dev/null; then
+      wait_unloaded
+    fi
     launchctl bootstrap "${DOMAIN}" "${PLIST}"
     ;;
   uninstall)
@@ -38,6 +53,7 @@ case "${1:-}" in
       echo "no plist at ${PLIST}. run install first" >&2
       exit 1
     fi
+    wait_unloaded
     launchctl bootstrap "${DOMAIN}" "${PLIST}"
     ;;
   stop)

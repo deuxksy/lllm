@@ -9,9 +9,26 @@ mkdir -p "${T}/bin" "${T}/home"
 export CALLS="${T}/calls"
 
 # 가짜 mise는 어떤 요청이든 정해진 python 경로를 찍는다. PATH를 덮기 전에 진짜 python을 구해 둔다.
+# 가짜 launchctl는 job 상태를 STATE file로 가진다. bootout 뒤 첫 print는 아직 내려가는 중이라 성공한다.
+export STATE="${T}/loaded"
 cat > "${T}/bin/launchctl" <<'EOF'
 #!/usr/bin/env bash
 echo "launchctl $*" >> "${CALLS}"
+case "$1" in
+  bootstrap) touch "${STATE}" ;;
+  bootout)
+    [ -f "${STATE}" ] || exit 1
+    rm -f "${STATE}"
+    touch "${STATE}.unloading"
+    ;;
+  print)
+    if [ -f "${STATE}.unloading" ]; then
+      rm -f "${STATE}.unloading"
+      exit 0
+    fi
+    [ -f "${STATE}" ]
+    ;;
+esac
 EOF
 cat > "${T}/bin/mise" <<'EOF'
 #!/usr/bin/env bash
@@ -47,8 +64,11 @@ for key in sys.argv[2].split("."):
 print(value)' "${PLIST}" "$1" 2>/dev/null
 }
 
+touch "${STATE}"
 "${SCRIPT}" install 2>/dev/null || { echo "FAIL: install failed" >&2; fail=1; }
 check "install replaces a loaded agent and bootstraps the plist" "$(cat "${CALLS}")" "launchctl bootout ${DOM}/${LABEL}
+launchctl print ${DOM}/${LABEL}
+launchctl print ${DOM}/${LABEL}
 launchctl bootstrap ${DOM} ${PLIST}"
 check "plist runs the repo server with the mise python" "$(plistget ProgramArguments)" "['${T}/py/bin/python3', '${ROOT}/image-server/image_server.py']"
 check "plist loads at login and keeps the server alive" "$(plistget RunAtLoad) $(plistget KeepAlive)" "True True"
@@ -61,9 +81,14 @@ check "stop unloads the agent" "$(cat "${CALLS}")" "launchctl bootout ${DOM}/${L
 : > "${CALLS}"; "${SCRIPT}" restart
 check "restart kickstarts the agent" "$(cat "${CALLS}")" "launchctl kickstart -k ${DOM}/${LABEL}"
 : > "${CALLS}"; "${SCRIPT}" start
-check "start bootstraps the plist" "$(cat "${CALLS}")" "launchctl bootstrap ${DOM} ${PLIST}"
+check "start waits for the old job and bootstraps the plist" "$(cat "${CALLS}")" "launchctl print ${DOM}/${LABEL}
+launchctl print ${DOM}/${LABEL}
+launchctl bootstrap ${DOM} ${PLIST}"
 : > "${CALLS}"; "${SCRIPT}" uninstall
 check "uninstall unloads the agent and removes the plist" "$(cat "${CALLS}") $(test -e "${PLIST}" && echo kept || echo removed)" "launchctl bootout ${DOM}/${LABEL} removed"
+: > "${CALLS}"; "${SCRIPT}" install
+check "install does not wait when no agent is loaded" "$(cat "${CALLS}")" "launchctl bootout ${DOM}/${LABEL}
+launchctl bootstrap ${DOM} ${PLIST}"
 rc=0; "${SCRIPT}" bogus > /dev/null 2>&1 || rc=$?
 check "unknown command exits 2" "${rc}" "2"
 
