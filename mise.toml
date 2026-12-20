@@ -1,7 +1,18 @@
 [tasks.test]
 description = "LiteLLM 설정과 Shell 테스트를 검증한다"
-run = "bash tests/litellm-config-check.sh && bash tests/tailscale-serve-test.sh && bash tests/chat-check-test.sh && bash tests/audio-check-test.sh"
+run = "bash tests/litellm-config-check.sh && bash tests/tailscale-serve-test.sh && bash tests/chat-check-test.sh && bash tests/audio-check-test.sh && bash tests/image-server-test.sh && bash tests/image-server-sh-test.sh && bash tests/image-check-test.sh"
 
 [tasks."smoke:audio"]
 description = "배포된 LiteLLM에서 TTS·STT 왕복을 확인한다"
 run = "bash tests/audio-check.sh"
+
+[tasks."smoke:image"]
+description = "배포된 LiteLLM으로 image 한 장을 만든다"
+run = "bash tests/image-check.sh"
+
+[tools]
+gh = "2.108"
+gitleaks = "8.30"
+jq = "1.8"
+python = "3.14"
+uv = "0.13"

@@ -4,11 +4,12 @@ LiteLLM 기반 LLM 프록시 프로젝트의 공통 개발, 배포 및 운영 �
 
 ## Project
 
-axiom(Mac)의 omlx에서 실행하는 Qwen4 채팅 model과 Qwen3 음성 model 두 개를 LiteLLM이 tailnet에 제공한다.
+axiom(Mac)의 omlx에서 실행하는 Qwen4 채팅 model과 Qwen3 음성 model 두 개, MFLUX로 실행하는 이미지 model 두 개를 LiteLLM이 tailnet에 제공한다.
 요청 경로에는 인증을 두지 않는다. 접근은 tailnet identity에 맡긴다.
 
 요청 경로: client(예: eve), Aperture(`ai.bun-bull.ts.net`), `axiom:4000`(tailscale serve), LiteLLM(OrbStack K8s), omlx(`127.0.0.1:18080`), model.
 STT·TTS 요청은 client에서 `axiom:4000`(tailscale serve), LiteLLM, omlx 순으로 보낸다.
+이미지 요청은 client에서 `axiom:4000`(tailscale serve), LiteLLM, image server(`127.0.0.1:18081`), MFLUX 순으로 보낸다. Aperture는 이미지 요청을 받지 않는다.
 
 ## Commands
 
@@ -32,6 +33,15 @@ scripts/tailscale-serve.sh status
 scripts/tailscale-serve.sh off
 ```
 
+### image server (axiom)
+```bash
+scripts/image-server.sh install   # launchd agent(local.lllm-image-server) 등록. 로그인 때 자동 시작된다
+scripts/image-server.sh status
+scripts/image-server.sh restart   # code를 바꾼 뒤 반영
+scripts/image-server.sh logs
+scripts/image-server.sh stop | start | uninstall
+```
+
 ### 배포 (K8s — 운영)
 ```bash
 kubectl --context orbstack apply -k k8s/
@@ -51,7 +61,11 @@ tests/chat-check.sh http://127.0.0.1:32401 qwen4-35b-a3b               # LiteLLM
 tests/chat-check.sh http://axiom.bun-bull.ts.net:4000 qwen4-35b-a3b    # tailnet
 tests/chat-check.sh http://ai.bun-bull.ts.net qwen4-35b-a3b            # Aperture
 tests/audio-check.sh                                               # STT·TTS 왕복
-mise run test                                                      # 설정 검사와 Shell test 네 개
+curl -s http://127.0.0.1:18081/health                              # {"status":"ok"}
+tests/image-check.sh http://127.0.0.1:18081 flux2-klein-4b        # image server 직접
+tests/image-check.sh                                               # tailnet의 LiteLLM으로 FLUX.2 한 장
+mise run test                                                      # 설정 검사와 Shell test 일곱 개
+mise run smoke:image
 ```
 
 `/health/liveliness`과 `/v1/models`은 omlx가 내려가 있어도 200을 돌려준다. 경로가 살아 있는지는 `tests/chat-check.sh`로 본다.
@@ -68,6 +82,7 @@ axiom 전용 명령은 다른 host에서도 `ssh axiom.bun-bull.ts.net '<명령>
 3. Compose: `docker compose -f compose/compose.yml restart`
 4. K8s: `kubectl --context orbstack apply -k k8s/` 뒤 `rollout restart deployment litellm -n lllm`
 5. Aperture가 그 model을 쓰려면 sylph repo의 `aperture/config.json`에서 `providers.LiteLLM.models`에 추가
+6. Image model은 Aperture에 넣지 않는다. Aperture는 `/v1/images/generations`을 받지 않는다
 
 ### K8s 디버깅
 ```bash
@@ -82,7 +97,9 @@ kubectl --context orbstack logs -n lllm -l app=litellm --tail=50
 
 - `qwen3-asr-1.7b` — `openai/Qwen3-ASR-1.7B-8bit`, 위와 같은 `api_base`.
 - `qwen3-tts-1.7b` — `openai/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`, 위와 같은 `api_base`.
-- 이미지 model은 아직 연결하지 않았다. omlx는 image 생성을 지원하지 않는다(v0.8.7 README의 endpoint 표 기준). 측정 기록은 [모델 벤치마크](../docs/okf/README.md)에 있다.
+- `flux2-klein-4b`: `openai/flux2-klein-4b`, `api_base http://host.docker.internal:18081/v1` (axiom의 image server). `timeout: 600`, `max_retries: 0`, `num_retries: 0`
+- `moss-image-nsfw` — `openai/moss-image-nsfw`, 위와 같은 `api_base`와 재시도 설정. tailnet 안의 모든 기기가 `model` 값만으로 부른다(2026-12-20 사용자 결정)
+- omlx는 image 생성을 지원하지 않는다(v0.8.7 README의 endpoint 표 기준). 이미지 model 두 개는 image server 경로로 연결했다. 설계는 [이미지 model 연동 설계](../docs/superpowers/specs/2026-12-20-image-models-litellm-design.md)에 있고 측정 기록은 [모델 벤치마크](../docs/okf/README.md)에 있다.
 
 ### STT·TTS 경로
 
@@ -90,6 +107,13 @@ kubectl --context orbstack logs -n lllm -l app=litellm --tail=50
 | :--- | :--- | :--- |
 | `POST /v1/audio/transcriptions` | `Qwen3-ASR-1.7B-8bit` | 없음 |
 | `POST /v1/audio/speech` | `Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit` | 없음 |
+
+### 이미지 경로
+
+| 요청 | MFLUX model | 인증 |
+| :--- | :--- | :--- |
+| `POST /v1/images/generations` (`flux2-klein-4b`) | `mflux-generate-flux2 --model flux2-klein-4b` | 없음 |
+| `POST /v1/images/generations` (`moss-image-nsfw`) | `mflux-generate-moss-image --model moss-image-sft` + NSFW LoRA | 없음 |
 
 ### 요청 경로와 노출
 
@@ -99,6 +123,7 @@ kubectl --context orbstack logs -n lllm -l app=litellm --tail=50
 | tailscale serve | `http://axiom:4000` -> `127.0.0.1:32401` | 없음. tailnet에서만 접근 |
 | LiteLLM (K8s) | Service NodePort `32401` | 없음. `master_key`를 두지 않는다 |
 | omlx | `127.0.0.1:18080` | 없음. `auth.api_key`가 `null` |
+| image server | `127.0.0.1:18081` | 없음. launchd agent `local.lllm-image-server` |
 
 - `litellm_params.api_key: sk-dummy`는 placeholder다. `v1.98.0`의 `openai/` provider는 `api_key`가 비면 client를 만들지 못한다. omlx는 key를 설정하지 않았으므로 이 값을 무시한다.
 - Compose 경로는 `127.0.0.1:32400:4000`으로 loopback에만 publish한다.
@@ -136,9 +161,19 @@ curl -X PUT http://127.0.0.1:18080/admin/api/models/Qwen4-35B-A3B-oQ4e-mtp/setti
 - Memory 실측: offload mode는 21.3GB(`/health`의 `current_model_memory`로는 약 23.5GB), 적재 mode는 33.2GB다. offload mode의 decode는 warm-up 뒤 56~72 tok/s였고 적재 mode가 더 빠르지 않았다. omlx는 시작할 때 남은 memory에 따라 두 mode를 스스로 바꾼다. 그래서 mode를 명시적으로 고정했다.
 - `~/.omlx/settings.json`의 `server.host`는 `127.0.0.1`, `auth.api_key`는 `null`, `auth.skip_api_key_verification`는 `true`다. 추론 API는 key가 없고 loopback bind라서 key 없이 열린다. admin API는 loopback에서 `skip_api_key_verification`가 켜져 있어서 열린다.
 
+### Image server 운용
+
+- Code는 `image-server/image_server.py`다. Python 표준 library만 쓰고 repo `mise.toml`의 Python 3.14로 돈다. MFLUX 0.25.0(`~/.local/bin/mflux-generate-*`)을 요청마다 실행한다.
+- `scripts/image-server.sh install`이 `image-server/local.lllm-image-server.plist.tmpl`에 `$HOME`, repo 경로, `mise which python3`을 채워 `~/Library/LaunchAgents/local.lllm-image-server.plist`로 놓는다. `RunAtLoad`와 `KeepAlive`라 로그인 때 올라오고 죽으면 다시 뜬다.
+- Axiom에서 `git pull`로 code를 받은 뒤에는 `scripts/image-server.sh restart`로 반영한다. `install`과 `start`는 bootout 뒤 job이 내려갈 때까지 기다린다. bootout 직후에 bootstrap하면 `Input/output error`로 실패한다(2026-12-20 실측).
+- Log는 `~/Library/Logs/lllm-image-server.log`(요청마다 JSON 한 줄, prompt 없음)와 `.err`이다. 임시 folder는 `~/Library/Caches/lllm-image-server/tmp`(0700)이고 요청이 끝나면 비어 있다.
+- 한 번에 하나만 만든다. 기다리는 요청은 2개까지이고 200초가 넘으면 503, 세 번째부터는 바로 503이다. MFLUX가 240초를 넘으면 504다. Body는 64 KB, prompt는 4,000자까지 받는다.
+- 실측(2026-12-20, LiteLLM 경로): 1024×1024 한 장이 FLUX.2 24초, MOSS 84초다. 1024×1536은 FLUX.2 34초, MOSS 133초다. MOSS 뒤에 기다린 FLUX.2는 110초 넘게 걸린다.
+
 ### 두 배포 경로
 - `compose/`: Docker Compose. 로컬 개발·테스트용. `127.0.0.1:32400` -> 4000
 - `k8s/`: Kubernetes (OrbStack). 운영. NodePort `32401`을 `tailscale serve`로 tailnet에 내보낸다
+- 운영 K8s의 LiteLLM은 `--detailed_debug` 없이 돈다(2026-12-20). 이미지 요청의 prompt가 pod log에 남지 않게 하기 위해서다. Compose는 그대로 둔다. ConfigMap만 바뀌었을 때는 `apply` 뒤에 pod가 저절로 재시작되지 않으므로 `rollout restart`를 한다
 
 ### K8s 리소스
 - OrbStack NodePort는 `127.0.0.1`에만 bind된다. tailnet 공개는 `tailscale serve`가 맡는다
@@ -153,8 +188,14 @@ curl -X PUT http://127.0.0.1:18080/admin/api/models/Qwen4-35B-A3B-oQ4e-mtp/setti
 ## Gotchas
 
 - Qwen4가 생성한 한국어 시를 LiteLLM에서 Sohee로 읽고 받아쓴 실측에서 20.96초 WAV를 얻었다. 공백과 문장부호를 제거한 뒤 문자 편집 거리는 9/95(9.47%)였다.
-- Aperture의 `/v1/audio/*`와 `/v1/images/generations`는 HTTP 405를 반환한다(이미지는 2026-12-20 실측, model명과 무관). 음성은 LiteLLM 주소로 호출한다.
-- LiteLLM 1.98.0의 `POST /v1/images/generations`은 살아 있고 `model_list`의 `openai/` model `api_base`로 요청을 넘긴다. `model`이 없으면 400이다. `openai/` 뒤가 LiteLLM이 모르는 이름이면 `response_format`을 `UnsupportedParamsError`로 거절한다(2026-12-20 실측).
+- Aperture의 `/v1/audio/*`와 `/v1/images/generations`는 HTTP 405를 반환한다(이미지는 2026-12-20 실측, model명과 무관). 음성과 이미지는 LiteLLM 주소로 호출한다.
+- LiteLLM 1.98.0의 `POST /v1/images/generations`은 `model_list`의 `openai/` model `api_base`로 요청을 넘긴다. `model`이 없으면 400이다. Client이 `response_format`이나 `style`을 보내면 400(`UnsupportedParamsError`)이고 image server까지 닿지 않는다. Image entry의 `litellm_params.drop_params`는 image 요청에 적용되지 않는다(2026-12-20 실측).
+- LiteLLM Router는 `num_retries`가 없으면 `openai.DEFAULT_MAX_RETRIES`(2)만큼 재시도한다. `litellm_params.max_retries: 0`은 image 요청의 SDK client에 0으로 전달되지 않아 효과가 없다. Image entry의 `num_retries: 0`으로 Router 재시도는 꺼졌다. SDK 재시도(5xx·연결 오류에 2회)는 설정으로 끌 수 없었으므로 실패한 image 요청은 최대 3번 실행된다(2026-12-20, LiteLLM 1.98.0 임시 venv 실측).
+- 운영 LiteLLM pod log와 image server log에 image 요청의 prompt가 남지 않는다(`--detailed_debug` 제거 뒤 2026-12-20 실측, 0건).
+- Image 생성 중에 omlx chat 응답이 느려진다. `max_tokens: 1` chat이 평소 0.14~0.15초인데 MOSS 생성 중 0.31~0.45초다(2026-12-20 실측). 생성 중에도 chat은 200이고 음성 왕복은 됐다.
+- MOSS-Image 결과물 중앙에 옅은 Q 모양 watermark가 있다(2026-12-20 실측). Model 쪽 표시로 보이는데 출처는 확인하지 않았다.
+- axiom에서 이 repo의 `mise install`이 `uv`·`gh`·`jq`를 설치하지 못한다. GitHub artifact attestation 검증이 TUF repo 접속 오류(`bad protocol version`)로 실패한다(2026-12-20). Image server는 Python 3.14만 쓰고 그것은 이미 설치돼 있다.
+- `launchctl print`의 inherited environment에 `SSH_AUTH_SOCK`가 보이는 것은 ssh session 유출이 아니라 gui domain의 기본 상속이다. omlx 등 다른 LaunchAgent와 같다(2026-12-20).
 - axiom 내장 disk는 model file로 쉽게 찬다. 2026-12-20에 460 GiB 중 13 GiB만 남았었다. 큰 file을 내려받기 전에 `df -h /System/Volumes/Data`로 여유를 본다.
 - ssh로 넘긴 script에서 server를 background로 띄울 때는 `< /dev/null`을 붙인다. 붙이지 않으면 server가 stdin의 나머지 script를 읽어 버린다. `/usr/bin/time`으로 감싼 server는 `pgrep -f`가 wrapper를 잡으므로 `lsof -nP -iTCP:<port> -sTCP:LISTEN -t`로 찾는다(2026-12-20).
 - omlx의 추천 목록은 Hugging Face 인기 집계다. 예를 들어 `cohere_asr_v2`는 현재 환경에서 load되지 않는다.

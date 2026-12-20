@@ -18,7 +18,7 @@ spec:
           image: ghcr.io/berriai/litellm:v1.98.0
           ports:
             - containerPort: 4000
-          args: ["--config", "/app/config.yaml", "--detailed_debug"]
+          args: ["--config", "/app/config.yaml"]
           volumeMounts:
             - name: config
               mountPath: /app/config.yaml

@@ -26,3 +26,6 @@ proxmox-jobs.sqlite3
 
 # Generated benchmark outputs
 docs/okf/outputs/
+
+# macOS Finder metadata
+.DS_Store
