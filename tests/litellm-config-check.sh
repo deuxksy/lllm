@@ -41,6 +41,7 @@ check "moss model is the image server model id" "$(yaml "${CFG}" | jsonget model
 check "image models use the placeholder api_key" "$(yaml "${CFG}" | python3 -I -c 'import json,sys; print([m["litellm_params"]["api_key"] for m in json.load(sys.stdin)["model_list"][3:]])')" "['sk-dummy', 'sk-dummy']"
 check "image models wait 600 seconds" "$(yaml "${CFG}" | python3 -I -c 'import json,sys; print([m["litellm_params"]["timeout"] for m in json.load(sys.stdin)["model_list"][3:]])')" "[600, 600]"
 check "image models retry nothing" "$(yaml "${CFG}" | python3 -I -c 'import json,sys; print([m["litellm_params"]["max_retries"] for m in json.load(sys.stdin)["model_list"][3:]])')" "[0, 0]"
+check "image models turn off router retries" "$(yaml "${CFG}" | python3 -I -c 'import json,sys; print([m["litellm_params"]["num_retries"] for m in json.load(sys.stdin)["model_list"][3:]])')" "[0, 0]"
 check "stt model_name is qwen3-asr-1.7b" "$(yaml "${CFG}" | jsonget model_list.1.model_name)" '"qwen3-asr-1.7b"'
 check "stt model is the omlx model id" "$(yaml "${CFG}" | jsonget model_list.1.litellm_params.model)" '"openai/Qwen3-ASR-1.7B-8bit"'
 check "tts model_name is qwen3-tts-1.7b" "$(yaml "${CFG}" | jsonget model_list.2.model_name)" '"qwen3-tts-1.7b"'

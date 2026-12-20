@@ -23,6 +23,7 @@ model_list:
       api_key: sk-dummy
       timeout: 600
       max_retries: 0
+      num_retries: 0
   - model_name: moss-image-nsfw
     litellm_params:
       model: openai/moss-image-nsfw
@@ -30,3 +31,4 @@ model_list:
       api_key: sk-dummy
       timeout: 600
       max_retries: 0
+      num_retries: 0
