@@ -70,7 +70,7 @@ mise run smoke:image
 
 `/health/liveliness`과 `/v1/models`은 omlx가 내려가 있어도 200을 돌려준다. 경로가 살아 있는지는 `tests/chat-check.sh`로 본다.
 
-Model을 측정했으면 결과를 [모델 벤치마크](../docs/okf/README.md)의 절차대로 `docs/okf/reference/`에 남기고 hub에 index한다.
+Model을 측정했으면 결과를 [LLM 프록시 문서](../docs/okf/README.md)의 절차대로 `docs/okf/reference/`에 남기고 hub에 index한다.
 
 `127.0.0.1` 주소의 명령과 `kubectl --context orbstack`은 axiom에서만 동작한다. 다른 host에서는 tailnet 주소로 확인한다.
 
@@ -99,7 +99,7 @@ kubectl --context orbstack logs -n lllm -l app=litellm --tail=50
 - `qwen3-tts-1.7b` — `openai/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`, 위와 같은 `api_base`.
 - `flux2-klein-4b`: `openai/flux2-klein-4b`, `api_base http://host.docker.internal:18081/v1` (axiom의 image server). `timeout: 600`, `max_retries: 0`, `num_retries: 0`
 - `moss-image-nsfw` — `openai/moss-image-nsfw`, 위와 같은 `api_base`와 재시도 설정. tailnet 안의 모든 기기가 `model` 값만으로 부른다(2026-12-20 사용자 결정)
-- omlx는 image 생성을 지원하지 않는다(v0.8.7 README의 endpoint 표 기준). 이미지 model 두 개는 image server 경로로 연결했다. 설계는 [이미지 model 연동 설계](../docs/superpowers/specs/2026-12-20-image-models-litellm-design.md)에 있고 측정 기록은 [모델 벤치마크](../docs/okf/README.md)에 있다.
+- omlx는 image 생성을 지원하지 않는다(2026-12-22 기준 axiom의 omlx 0.8.6rc1 `/openapi.json`에 image endpoint가 없다). 이미지 model 두 개는 image server 경로로 연결했다. 설계는 [이미지 model 연동 설계](../docs/superpowers/specs/2026-12-20-image-models-litellm-design.md)에 있고 측정 기록은 [LLM 프록시 문서](../docs/okf/README.md)에 있다.
 
 ### STT·TTS 경로
 

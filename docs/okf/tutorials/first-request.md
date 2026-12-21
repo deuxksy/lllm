@@ -23,15 +23,17 @@ API key는 필요 없습니다. 접근은 tailnet identity로 제한합니다.
 curl -s http://axiom.bun-bull.ts.net:4000/v1/models | jq -r '.data[].id'
 ```
 
-아래 세 줄이 나오면 경로가 살아 있는 것입니다.
+아래 다섯 줄이 나오면 경로가 살아 있는 것입니다.
 
 ```text
 qwen4-35b-a3b
 qwen3-asr-1.7b
 qwen3-tts-1.7b
+flux2-klein-4b
+moss-image-nsfw
 ```
 
-채팅은 `qwen4-35b-a3b`, 받아쓰기는 `qwen3-asr-1.7b`, 읽어주기는 `qwen3-tts-1.7b`가 맡습니다.
+채팅은 `qwen4-35b-a3b`, 받아쓰기는 `qwen3-asr-1.7b`, 읽어주기는 `qwen3-tts-1.7b`가 맡습니다. 나머지 둘은 이미지 model입니다.
 
 ## 2단계: 채팅 요청
 
