@@ -64,13 +64,17 @@ tests/audio-check.sh                                               # STT·TTS �
 curl -s http://127.0.0.1:18081/health                              # {"status":"ok"}
 tests/image-check.sh http://127.0.0.1:18081 flux2-klein-4b        # image server 직접
 tests/image-check.sh                                               # tailnet의 LiteLLM으로 FLUX.2 한 장
-mise run test                                                      # 설정 검사와 Shell test 일곱 개
+mise run test                                                      # 설정 검사 1개와 Shell test 6개
 mise run smoke:image
 ```
 
 `/health/liveliness`과 `/v1/models`은 omlx가 내려가 있어도 200을 돌려준다. 경로가 살아 있는지는 `tests/chat-check.sh`로 본다.
 
 Model을 측정했으면 결과를 [LLM 프록시 문서](../docs/okf/README.md)의 절차대로 `docs/okf/reference/`에 남기고 hub에 index한다.
+
+사람이 읽는 문서는 `docs/okf/`의 역할별 folder(`tutorials/`, `how-to/`, `reference/`, `explanation/`)에 두고 hub에 index한다. `README.md`에는 요약과 index만 둔다(2026-12-22 사용자 결정).
+
+요청 field, 응답 형식, 상태 code는 [HTTP API 규약](../docs/okf/reference/api.md)에 있다. Endpoint가 바뀌면 같이 고친다.
 
 `127.0.0.1` 주소의 명령과 `kubectl --context orbstack`은 axiom에서만 동작한다. 다른 host에서는 tailnet 주소로 확인한다.
 
@@ -153,7 +157,7 @@ kubectl --context orbstack logs -n lllm -l app=litellm --tail=50
 - 설정은 바꾼 뒤 `omlx restart`로 반영한다.
 
 ```bash
-curl -X PUT http://127.0.0.1:18080/admin/api/models/Qwen4-35B-A3B-oQ4e-mtp/settings \
+curl -X PUT http://127.0.0.1:18080/admin/api/models/Qwen4-35B-A3B-Uncensored-MLX-oQ4e/settings \
   -H 'Content-Type: application/json' \
   -d '{"trust_remote_code": true, "is_pinned": true, "qwen4_ple_ssd_offload": true}'
 ```
