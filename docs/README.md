@@ -8,6 +8,6 @@ LLM Proxy (`lllm`)의 사용·배포 안내와 프로젝트 문서 디렉터리�
 
 ## 프로젝트 문서 가이드
 
-프로젝트 사용 및 배포에 관한 메인 가이드는 루트 [`README.md`](../README.md)를 참고하세요.
+프로젝트 사용 및 배포에 관한 안내는 [`okf/`](okf/README.md)의 Tutorials와 How-to Guides에 있습니다.
 
-- **`okf/`**: LLM 프록시 입문 과정과 텍스트·이미지 모델 벤치마크 실행 절차, 측정 결과 ([모델 벤치마크](okf/README.md))
+- **`okf/`**: LLM 프록시 배포와 입문 과정, Aperture 설정, HTTP API 규약, 텍스트·이미지 모델 벤치마크 실행 절차와 측정 결과, 요청 경로 설명 ([LLM 프록시 문서](okf/README.md))

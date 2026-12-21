@@ -79,7 +79,7 @@ curl -s --fail-with-body http://axiom.bun-bull.ts.net:4000/v1/audio/transcriptio
 
 ## 끝나고 나서
 
-- 채팅을 Aperture로 연결하는 방법은 `README.md`의 [API 사용 및 연동](../../../README.md#-api-사용-및-연동)에 있습니다.
-- Model 목록과 요청 경로는 `README.md`의 [모델 목록](../../../README.md#-모델-목록)과 [라우팅 & 보안 개념](../../../README.md#-라우팅--보안-개념)에 있습니다.
+- 채팅을 Aperture로 연결하는 방법은 [Tailscale Aperture 설정](../how-to/aperture.md)에 있습니다.
+- Model 목록과 요청 경로는 [모델 목록](../reference/api.md#model-목록)과 [라우팅 & 보안 개념](../explanation/routing.md)에 있습니다.
 - Model 속도와 정확도를 직접 재려면 [텍스트 모델 벤치마크 실행](../how-to/text-models.md)을 따라 합니다.
-- 프록시를 직접 띄워야 한다면 `README.md`의 [배포 (Quick Start)](../../../README.md#-배포-quick-start)를 봅니다.
+- 프록시를 직접 띄워야 한다면 [배포 (Quick Start)](deployment.md)를 봅니다.

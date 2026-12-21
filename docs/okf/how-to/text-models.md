@@ -94,7 +94,7 @@ model 설정에 따라 memory가 달라집니다. Qwen4는 `qwen4_ple_ssd_offloa
    tests/audio-check.sh
    ```
 
-2. 받아쓰기 오차를 잽니다. 정답 문장을 소리 내어 읽거나 TTS로 만든 뒤 `/v1/audio/transcriptions`로 보내고, 돌아온 글을 정답과 비교합니다. 요청 형식은 [README의 API 사용법](../../../README.md#-api-사용-및-연동)에 있습니다.
+2. 받아쓰기 오차를 잽니다. 정답 문장을 소리 내어 읽거나 TTS로 만든 뒤 `/v1/audio/transcriptions`로 보내고, 돌아온 글을 정답과 비교합니다. 요청 형식은 [HTTP API 규약](../reference/api.md#post-v1audiotranscriptions)에 있습니다.
 
 3. 공백과 문장부호를 뺀 뒤 문자 edit distance를 정답 길이로 나눕니다. 규칙은 `tests/audio-check.sh`와 같습니다.
 
