@@ -19,6 +19,12 @@ spec:
           ports:
             - containerPort: 4000
           args: ["--config", "/app/config.yaml"]
+          env:
+            - name: OMLX_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: omlx-auth
+                  key: OMLX_API_KEY
           volumeMounts:
             - name: config
               mountPath: /app/config.yaml

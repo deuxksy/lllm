@@ -19,6 +19,7 @@
 k8s/secret.yaml
 
 # Secrets
+/token.txt
 *.pem
 *.key
 

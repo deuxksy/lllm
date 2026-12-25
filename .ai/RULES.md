@@ -5,9 +5,9 @@ LiteLLM 기반 LLM 프록시 프로젝트의 공통 개발, 배포 및 운영 �
 ## Project
 
 axiom(Mac)의 omlx에서 실행하는 Qwen4 채팅 model과 Qwen3 음성 model 두 개, MFLUX로 실행하는 이미지 model 두 개를 LiteLLM이 tailnet에 제공한다.
-요청 경로에는 인증을 두지 않는다. 접근은 tailnet identity에 맡긴다.
+클라이언트 접근은 tailnet identity에 맡긴다. 운영 LiteLLM은 oMLX에 Bearer 토큰을 보낸다.
 
-요청 경로: client(예: eve), Aperture(`ai.bun-bull.ts.net`), `axiom:4000`(tailscale serve), LiteLLM(OrbStack K8s), omlx(`127.0.0.1:18080`), model.
+요청 경로: eve의 OpenCode → Aperture(`ai.bun-bull.ts.net`) → Tailscale Serve(`axiom:4000`) → OrbStack NodePort `32401` → LiteLLM Service `4000` → oMLX(`host.docker.internal:18080`) → Qwen4.
 STT·TTS 요청은 client에서 `axiom:4000`(tailscale serve), LiteLLM, omlx 순으로 보낸다.
 이미지 요청은 client에서 `axiom:4000`(tailscale serve), LiteLLM, image server(`127.0.0.1:18081`), MFLUX 순으로 보낸다. Aperture는 이미지 요청을 받지 않는다.
 
@@ -126,10 +126,10 @@ kubectl --context orbstack logs -n lllm -l app=litellm --tail=50
 | Aperture | `http://ai.bun-bull.ts.net` | tailnet identity |
 | tailscale serve | `http://axiom:4000` -> `127.0.0.1:32401` | 없음. tailnet에서만 접근 |
 | LiteLLM (K8s) | Service NodePort `32401` | 없음. `master_key`를 두지 않는다 |
-| omlx | `127.0.0.1:18080` | 없음. `auth.api_key`가 `null` |
+| omlx | axiom `*:18080` | Bearer 토큰 |
 | image server | `127.0.0.1:18081` | 없음. launchd agent `local.lllm-image-server` |
 
-- `litellm_params.api_key: sk-dummy`는 placeholder다. `v1.98.0`의 `openai/` provider는 `api_key`가 비면 client를 만들지 못한다. omlx는 key를 설정하지 않았으므로 이 값을 무시한다.
+- 운영 LiteLLM의 oMLX model은 `os.environ/OMLX_API_KEY`를 참조한다. Deployment가 Secret `omlx-auth`의 `OMLX_API_KEY`를 환경 변수로 주입한다. Secret은 배포 전에 클러스터에 생성한다.
 - Compose 경로는 `127.0.0.1:32400:4000`으로 loopback에만 publish한다.
 
 ### omlx 운용
@@ -163,7 +163,7 @@ curl -X PUT http://127.0.0.1:18080/admin/api/models/Qwen4-35B-A3B-Uncensored-MLX
 ```
 
 - Memory 실측: offload mode는 21.3GB(`/health`의 `current_model_memory`로는 약 23.5GB), 적재 mode는 33.2GB다. offload mode의 decode는 warm-up 뒤 56~72 tok/s였고 적재 mode가 더 빠르지 않았다. omlx는 시작할 때 남은 memory에 따라 두 mode를 스스로 바꾼다. 그래서 mode를 명시적으로 고정했다.
-- `~/.omlx/settings.json`의 `server.host`는 `127.0.0.1`, `auth.api_key`는 `null`, `auth.skip_api_key_verification`는 `true`다. 추론 API는 key가 없고 loopback bind라서 key 없이 열린다. admin API는 loopback에서 `skip_api_key_verification`가 켜져 있어서 열린다.
+- oMLX는 axiom의 IPv4 전체 인터페이스 `*:18080`에서 리슨한다. 추론 API는 Bearer 토큰을 요구한다.
 
 ### Image server 운용
 

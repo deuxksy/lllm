@@ -29,7 +29,7 @@ LLM 프록시를 HTTP로 호출할 때 쓰는 주소, 요청 field, 응답 형�
 
 ### 인증
 
-인증은 없습니다. API key를 보내지 않습니다.
+tailnet에서 Aperture 또는 LiteLLM을 호출할 때 oMLX 토큰은 필요 없습니다. 운영 LiteLLM은 oMLX에 Bearer 토큰을 자동으로 보냅니다. oMLX 추론 API를 직접 호출할 때는 `Authorization: Bearer <token>` 헤더가 필요합니다.
 
 ### 요청 형식
 

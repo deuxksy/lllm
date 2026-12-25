@@ -2,17 +2,19 @@
 
 ```mermaid
 graph LR
-  C[client - eve 등] --> A[Aperture - ai.bun-bull.ts.net]
+  C[eve - OpenCode] --> A[Aperture - ai.bun-bull.ts.net]
   C -->|STT·TTS·이미지| T
   A --> T[axiom - tailscale serve 4000]
-  T --> L[LiteLLM - OrbStack K8s NodePort 32401]
-  L --> O[omlx - axiom 127.0.0.1 18080]
+  T --> N[OrbStack NodePort 32401]
+  N --> L[LiteLLM - Service 4000]
+  L -->|Bearer 토큰| O[oMLX - axiom 18080]
+  S[Kubernetes Secret - omlx-auth] -.->|OMLX_API_KEY| L
   O --> M[Qwen4·Qwen3]
   L --> I[image server - axiom 127.0.0.1 18081]
   I --> F[MFLUX - FLUX.2·MOSS-Image]
 ```
 
-- **채팅 요청 경로**: client, Aperture(`ai.bun-bull.ts.net`), `axiom:4000`(tailscale serve), LiteLLM(OrbStack K8s), omlx(`127.0.0.1:18080`), model 순으로 지나갑니다.
+- eve의 OpenCode는 Aperture(`ai.bun-bull.ts.net`)를 통해 채팅을 요청합니다. Aperture는 Axiom의 Tailscale Serve(`axiom:4000`)로 전달합니다. Serve는 `127.0.0.1:32401`로 프록시하고, OrbStack은 LiteLLM의 Service 포트 `4000`으로 연결합니다. LiteLLM은 `host.docker.internal:18080`의 oMLX를 통해 Qwen4를 호출합니다.
 - **이미지 요청 경로**: client, `axiom:4000`(tailscale serve), LiteLLM, image server(`127.0.0.1:18081`), MFLUX 순으로 지나갑니다. Aperture는 거치지 않습니다.
-- **인증 없는 구성**: 모든 구간이 tailnet 안에 있어 API key를 두지 않습니다. omlx와 image server는 Mac의 loopback에서만 listen하고, LiteLLM의 NodePort `32401`은 `127.0.0.1`에만 bind됩니다. tailnet에는 `tailscale serve`가 `axiom:4000`으로만 내보냅니다.
-- **모델 연결 방식**: 요청의 `model` 값이 LiteLLM 설정의 `model_name`과 일치하면 omlx로 전달합니다. 설정은 `compose/litellm/config.yaml`과 `k8s/configmap.yaml`에 같이 있고 수동으로 동기화합니다.
+- OpenCode는 tailnet을 통해 접속하며 oMLX 토큰 없이 Aperture나 LiteLLM을 호출합니다. 운영 LiteLLM은 Kubernetes Secret `omlx-auth`의 토큰을 oMLX 호출에 붙입니다. oMLX는 axiom의 IPv4 전체 인터페이스 `*:18080`에서 리슨하며, 추론 API를 직접 호출할 때는 Bearer 토큰이 필요합니다.
+- LiteLLM은 요청의 `model` 값과 설정의 `model_name`을 비교해 모델로 전달합니다. 운영 모델과 oMLX 인증은 `k8s/configmap.yaml`과 `k8s/deployment.yaml`에서 설정합니다.

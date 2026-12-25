@@ -1,6 +1,6 @@
 # LLM Proxy (LiteLLM)
 
-axiom(Mac)의 omlx가 올린 Qwen4 채팅 모델과 Qwen3 음성 모델, MFLUX가 실행하는 이미지 모델 둘을 OrbStack K8s의 LiteLLM이 받아 Tailscale 사설망에 제공하는 LLM 프록시입니다. 채팅은 Tailscale Aperture를 지원하고, 음성과 이미지 API는 tailnet에서 LiteLLM 주소로 호출합니다. 요청 경로에는 인증이 없고, 접근은 tailnet identity로 제한됩니다.
+axiom(Mac)의 omlx가 올린 Qwen4 채팅 모델과 Qwen3 음성 모델, MFLUX가 실행하는 이미지 모델 둘을 OrbStack K8s의 LiteLLM이 받아 Tailscale 사설망에 제공하는 LLM 프록시입니다. 채팅은 Tailscale Aperture를 지원하고, 음성과 이미지 API는 tailnet에서 LiteLLM 주소로 호출합니다. 클라이언트는 tailnet을 통해 호출하며, LiteLLM은 oMLX에 Bearer 토큰을 보냅니다.
 
 ---
 
